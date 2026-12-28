@@ -118,3 +118,4 @@ dialog::backdrop{background:#000b}dialog h2{margin:0 0 4px}
 .seg{display:flex;border:1px solid #3a4458;border-radius:12px;overflow:hidden;background:#0e131d}.box .seg{margin:10px 0 4px}
 .seg button{flex:1;min-height:46px;font-weight:600;color:var(--soft)}.seg [aria-pressed=true]{background:#e8eaf2;color:#080c14}
 .mh .num{white-space:nowrap}
+.own{padding-bottom:4px}.own label{margin-top:12px}.own #newex{background:#0e131d}.three input::placeholder{font-size:15px;font-weight:500}
