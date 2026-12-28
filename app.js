@@ -58,6 +58,8 @@ function cleanSession(s) {
 }
 // own: la lista ya tiene solo ejercicios escritos a mano
 const cleanLib = (l, own) => Object.fromEntries(MK.map(m => [m, [...new Set((Array.isArray(l?.[m]) ? l[m] : []).map(String))].filter(x => own || !PRESET.includes(x))]));
+// Resultados de los juegos: ok = aciertos, ms = tiempo promedio (o total)
+const cleanGames = g => ({ player: String(g?.player || ''), set: g?.set && typeof g.set === 'object' ? g.set : {}, scores: (Array.isArray(g?.scores) ? g.scores : []).slice(-3000).map(x => ({ id: String(x.id || uid()), g: String(x.g), lvl: int(x.lvl, 0, 2, 1), p: String(x.p || ''), ok: int(x.ok, 0, 999, 0), n: int(x.n, 1, 999, 1), ms: int(x.ms, 0, 9999999, 0), date: String(x.date || '') })) });
 function load() {
   let d = {}; const raw = localStorage.getItem(KEY);
   try { d = JSON.parse(raw) || {}; } catch { if (raw) localStorage.setItem(KEY + '-danado', raw); }
@@ -68,7 +70,7 @@ function load() {
     if (s) s.rec = { start: d.live.start, pauses: 0, log: d.live.log };
     d.live = null;
   }
-  return { v: 2, sessions: (Array.isArray(d.sessions) ? d.sessions : []).map(cleanSession), own: true, lib: cleanLib(d.lib, d.own), defs: d.defs || {}, units: d.units || {}, last: d.last || {}, open: d.open || {}, live: d.live || null, loud: d.loud !== false };
+  return { v: 2, sessions: (Array.isArray(d.sessions) ? d.sessions : []).map(cleanSession), own: true, lib: cleanLib(d.lib, d.own), defs: d.defs || {}, units: d.units || {}, last: d.last || {}, games: cleanGames(d.games), open: d.open || {}, live: d.live || null, loud: d.loud !== false };
 }
 let db = load();
 function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('No se pudo guardar. Guardá una copia desde Configuración.'); } }
@@ -111,7 +113,7 @@ const cur = () => { const l = planned(ui.day); return l.find(s => s.id === ui.si
 function ensure() { let s = cur(); if (!s) { s = cleanSession({ date: ui.day }); db.sessions.push(s); } ui.sid = s.id; return s; }
 const tidy = () => { db.sessions = db.sessions.filter(s => s.rec || count(s) || s.name || s.notes || s.id === ui.sid); };
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 3000); }
-const nav = () => `<nav><img class="side" src="logo.svg" alt="">${[['home', 'Inicio', 'home'], ['hist', 'Historial', 'bars'], ['conf', 'Configuración', 'cog']].map(([k, t, i]) => `<button data-a="tab" data-v="${k}" ${ui.tab === k || (k === 'hist' && ui.tab === 'done') ? 'aria-current="page"' : ''}>${icon(i)}${t}</button>`).join('')}</nav>`;
+const nav = () => `<nav><img class="side" src="logo.svg" alt="">${[['home', 'Inicio', 'home'], ['hist', 'Historial', 'bars'], ['games', 'Juegos', 'brain'], ['conf', 'Configuración', 'cog']].map(([k, t, i]) => `<button data-a="tab" data-v="${k}" ${ui.tab === k || (k === 'hist' && ui.tab === 'done') || (k === 'games' && ui.tab === 'game') ? 'aria-current="page"' : ''}>${icon(i)}${t}</button>`).join('')}</nav>`;
 const modHead = (m, sub, right, open, act) => `<button class="mh ${m}" data-a="${act}" data-m="${m}" aria-expanded="${open}"><span class="tile">${icon(m)}</span><span class="tx"><b>${MODS[m].name}</b><span class="soft">${sub.replace(/ (k?m)$/, "&nbsp;$1")}</span></span><span class="num">${right}</span><span class="ch">${icon('down')}</span></button>`;
 const seg = u => `<div class="seg" role="group" aria-label="Unidad de tiempo"><button type="button" data-a="unit" data-v="min" aria-pressed="${u === 'min'}">Minutos</button><button type="button" data-a="unit" data-v="s" aria-pressed="${u === 's'}">Segundos</button></div>`;
 const uname = u => u === 'min' ? 'minutos' : 'segundos';
@@ -181,12 +183,13 @@ const pending = () => $('#newex')?.value.trim() || '';
 const addLabel = (extra = 0) => { const n = ui.pick.sel.length + extra; return n ? `Agregar ${n} al entrenamiento` : 'Escribí al menos un ejercicio'; };
 function render() {
   if (db.live && !find(db.live.id)) db.live = null;
+  if (ui.play) return; // un juego en curso dibuja su propia pantalla
   const app = $('#app');
   if (ui.pick) { app.className = 'pick ' + ui.pick.m; app.innerHTML = screens.pick(); return; }
   if (db.live) return renderLive();
   app.className = ui.tab; app.innerHTML = screens[ui.tab]();
 }
-const go = (tab, id) => { ui.tab = tab; ui.id = id; ui.pick = null; tidy(); render(); scrollTo(0, 0); };
+const go = (tab, id) => { if (ui.play) stopGame(); ui.tab = tab; ui.id = id; ui.pick = null; tidy(); render(); scrollTo(0, 0); };
 
 /* ---------- Ventanas ---------- */
 let sheet = null;
@@ -337,9 +340,9 @@ function sound(kind) {
 }
 let lock = null, wakeFail = false;
 async function wake() {
-  if (!db.live || document.visibilityState !== 'visible' || (lock && !lock.released)) return;
+  if (!(db.live || ui.play) || document.visibilityState !== 'visible' || (lock && !lock.released)) return;
   const was = wakeFail;
-  try { lock = await navigator.wakeLock.request('screen'); wakeFail = false; if (!db.live) unwake(); } catch { wakeFail = true; }
+  try { lock = await navigator.wakeLock.request('screen'); wakeFail = false; if (!(db.live || ui.play)) unwake(); } catch { wakeFail = true; }
   if (was !== wakeFail && db.live && !ui.pick) render();
 }
 function unwake() { lock?.release().catch(() => {}); lock = null; }
@@ -347,7 +350,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 /* ---------- Copias y compartir ---------- */
 async function exportData() {
-  const f = new File([JSON.stringify({ app: 'sesiones', v: 2, own: true, sessions: db.sessions, lib: db.lib }, null, 1)], `sde-${ymd()}.json`, { type: 'application/json' });
+  const f = new File([JSON.stringify({ app: 'sesiones', v: 2, own: true, sessions: db.sessions, lib: db.lib, games: db.games }, null, 1)], `sde-${ymd()}.json`, { type: 'application/json' });
   if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9999);
 }
@@ -358,6 +361,7 @@ async function importData(file) {
     if (!confirm(`La copia tiene ${list.length} sesiones. Se suman a las tuyas; las que ya existan se reemplazan por las de la copia. ¿Continuar?`)) return;
     db.sessions = db.sessions.filter(s => !ids.has(s.id)).concat(list);
     if (d.lib) { const l = cleanLib(d.lib, d.own); for (const m of MK) db.lib[m] = [...new Set([...db.lib[m], ...l[m]])]; }
+    if (d.games) { const g = cleanGames(d.games).scores, has = new Set(db.games.scores.map(x => x.id)); db.games.scores.push(...g.filter(x => !has.has(x.id))); }
     save(); go('hist'); toast('Copia recuperada');
   } catch { toast('Ese archivo no es una copia de esta app.'); }
 }
@@ -478,6 +482,6 @@ navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const had = navigator.serviceWorker.controller;
   // Versión nueva: recarga una vez, salvo que haya algo a medio hacer
-  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !db.live && !ui.pick && !sheet) location.reload(); });
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !db.live && !ui.pick && !ui.play && !sheet) location.reload(); });
   navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).catch(() => {});
 }
