@@ -115,3 +115,6 @@ dialog::backdrop{background:#000b}dialog h2{margin:0 0 4px}
   #toast{bottom:28px;left:auto;right:28px;width:340px}
 }
 @media(min-width:1500px){.home .grid,.hist .grid{grid-template-columns:repeat(3,1fr)}#app{max-width:1400px}}
+.seg{display:flex;border:1px solid #3a4458;border-radius:12px;overflow:hidden;background:#0e131d}.box .seg{margin:10px 0 4px}
+.seg button{flex:1;min-height:46px;font-weight:600;color:var(--soft)}.seg [aria-pressed=true]{background:#e8eaf2;color:#080c14}
+.mh .num{white-space:nowrap}

@@ -10,24 +10,27 @@ const day = s => { const t = new Date(s + 'T12:00').toLocaleDateString('es-AR', 
 const hour = t => new Date(t).toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit', hour12: false });
 const p2 = n => String(n).padStart(2, '0');
 const clock = s => { s = Math.max(0, Math.floor(s)); const h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60; return h ? `${h}:${p2(m)}:${p2(s % 60)}` : `${p2(m)}:${p2(s % 60)}`; };
+// 300 -> 5 min, 570 -> 9:30 min
+const mins = s => (s % 60 ? `${Math.floor(s / 60)}:${p2(s % 60)}` : s / 60) + ' min';
 const icon = n => `<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="${ICONS[n]}"/></svg>`;
 
 /* ---------- Módulos ----------
    def: trabajo, descanso, series y rotación (solo donde hay "rot").
+   unit: se puede cargar en minutos o en segundos (siempre se guarda en segundos).
    manual: al cumplirse el tiempo sigue contando hasta tocar "Siguiente". Los demás avanzan solos. */
 const MODS = {
-  calor: { name: 'Entrada en calor', def: [60, 0, 1, 0] },
+  calor: { name: 'Entrada en calor', def: [300, 0, 1, 0], unit: true },
   fuerza: { name: 'Fuerza', def: [30, 20, 1, 10], rot: true },
   intermitente: { name: 'Intermitente', def: [15, 15, 8, 0] },
-  pelota: { name: 'Pelota', def: [600, 0, 1, 0], manual: true },
-  futbol: { name: 'Fútbol', def: [900, 0, 1, 0], manual: true }
+  pelota: { name: 'Pelota', def: [600, 0, 1, 0], unit: true, manual: true },
+  futbol: { name: 'Fútbol', def: [900, 0, 1, 0], unit: true, manual: true }
 };
 // Ejercicios que venían precargados en la versión anterior: se sacan de las listas guardadas
 const PRESET = ['Trote suave', 'Movilidad articular', 'Skipping', 'Talones a la cola', 'Desplazamientos laterales', 'Estiramiento dinámico', 'Sentadillas', 'Zancadas', 'Peso muerto', 'Plancha', 'Flexiones', 'Fondos', 'Pasadas', 'Ida y vuelta', 'Escalera de coordinación', 'Sprints cortos', 'Pases en pareja', 'Rondo', 'Conducción entre conos', 'Control y pase', 'Definición', 'Partido reducido', 'Partido completo', 'Posesión con comodines', 'Pelota parada'];
 const MK = Object.keys(MODS), isMod = m => MK.includes(m);
 
 /* ---------- Datos ---------- */
-const cleanItem = x => ({ id: String(x.id || uid()), name: String(x.name || 'Ejercicio'), work: int(x.work, 1, 36000, 30), rest: int(x.rest, 0, 3600, 0), rot: int(x.rot, 0, 3600, 0), sets: int(x.sets, 1, 99, 1), notes: String(x.notes || '') });
+const cleanItem = x => ({ id: String(x.id || uid()), name: String(x.name || 'Ejercicio'), work: int(x.work, 1, 36000, 30), rest: int(x.rest, 0, 3600, 0), rot: int(x.rot, 0, 3600, 0), sets: int(x.sets, 1, 99, 1), unit: x.unit === 'min' || x.unit === 's' ? x.unit : '', notes: String(x.notes || '') });
 const cleanLog = l => ({ id: String(l.id || uid()), mod: isMod(l.mod) ? l.mod : 'pelota', name: String(l.name || 'Ejercicio'), plan: int(l.plan, 0, 86400, 0), real: int(l.real, 0, 86400, 0), detail: String(l.detail || ''), notes: String(l.notes || '') });
 // Pasa las sesiones de la primera versión (lista de bloques) a los cinco módulos
 const guess = (name, type) => /calor|movilidad/i.test(name) ? 'calor' : /fuerza/i.test(name) ? 'fuerza' : /pelota|bal[oó]n/i.test(name) ? 'pelota' : /f[uú]tbol|partido/i.test(name) ? 'futbol' : /intermitente|pasada/i.test(name) ? 'intermitente' : type === 'int' ? 'fuerza' : 'pelota';
@@ -63,7 +66,7 @@ function load() {
     if (s) s.rec = { start: d.live.start, pauses: 0, log: d.live.log };
     d.live = null;
   }
-  return { v: 2, sessions: (Array.isArray(d.sessions) ? d.sessions : []).map(cleanSession), own: true, lib: cleanLib(d.lib, d.own), defs: d.defs || {}, open: d.open || {}, live: d.live || null, loud: d.loud !== false };
+  return { v: 2, sessions: (Array.isArray(d.sessions) ? d.sessions : []).map(cleanSession), own: true, lib: cleanLib(d.lib, d.own), defs: d.defs || {}, units: d.units || {}, open: d.open || {}, live: d.live || null, loud: d.loud !== false };
 }
 let db = load();
 function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('No se pudo guardar. Guardá una copia desde Configuración.'); } }
@@ -86,7 +89,11 @@ const sum = a => a.reduce((x, y) => x + y.dur, 0);
 const modSec = (s, m) => sum(steps(s.mods[m], s.laps[m]));
 const planSec = s => { const on = MK.filter(m => s.mods[m].length); return on.reduce((a, m) => a + modSec(s, m), 0) + Math.max(0, on.length - 1) * s.trans; };
 const realSec = s => s.rec.log.reduce((a, l) => a + l.real, 0) + s.rec.pauses;
-const detail = (x, m) => `${x.sets > 1 ? x.sets + ' × ' : ''}${MODS[m].rot ? `${x.work} / ${x.rot} / ${x.rest} s` : `${x.work} s${x.rest ? ` / ${x.rest} s` : ''}`}`;
+// Unidad con la que se muestra un tiempo; lo cargado antes de poder elegir usa minutos si es redondo
+const unitOf = (x, m) => !MODS[m].unit ? 's' : x.unit || (x.work % 60 || x.rest % 60 ? 's' : 'min');
+const inUnit = (t, u) => u === 'min' ? mins(t) : t + ' s';
+const detail = (x, m) => { const u = unitOf(x, m); return (x.sets > 1 ? x.sets + ' × ' : '') + (MODS[m].rot ? `${x.work} / ${x.rot} / ${x.rest} s` : inUnit(x.work, u) + (x.rest ? ' / ' + inUnit(x.rest, u) : '')); };
+const logTime = (t, m) => inUnit(t, MODS[m].unit ? 'min' : 's');
 const sname = s => s.name || 'Sesión de entrenamiento';
 const exs = n => n + (n === 1 ? ' ejercicio' : ' ejercicios');
 const strip = log => `<div class="strip" aria-hidden="true">${log.map(l => `<i class="${l.mod}" style="flex:${Math.max(1, l.real)}"></i>`).join('')}</div>`;
@@ -100,8 +107,10 @@ const tidy = () => { db.sessions = db.sessions.filter(s => s.rec || count(s) || 
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 3000); }
 const nav = () => `<nav><img class="side" src="logo.svg" alt="">${[['home', 'Inicio', 'home'], ['hist', 'Historial', 'bars'], ['conf', 'Configuración', 'cog']].map(([k, t, i]) => `<button data-a="tab" data-v="${k}" ${ui.tab === k || (k === 'hist' && ui.tab === 'done') ? 'aria-current="page"' : ''}>${icon(i)}${t}</button>`).join('')}</nav>`;
 const modHead = (m, sub, right, open, act) => `<button class="mh ${m}" data-a="${act}" data-m="${m}" aria-expanded="${open}"><span class="tile">${icon(m)}</span><span class="tx"><b>${MODS[m].name}</b><span class="soft">${sub}</span></span><span class="num">${right}</span><span class="ch">${icon('down')}</span></button>`;
+const seg = u => `<div class="seg" role="group" aria-label="Unidad de tiempo"><button type="button" data-a="unit" data-v="min" aria-pressed="${u === 'min'}">Minutos</button><button type="button" data-a="unit" data-v="s" aria-pressed="${u === 's'}">Segundos</button></div>`;
+const uname = u => u === 'min' ? 'minutos' : 'segundos';
 const stepper = (label, key, val, id = 'n-' + key) => `<label for="${id}">${label}</label>${stepOnly(key, val, id)}`;
-const stepOnly = (key, val, id = 'n-' + key, name = '') => `<div class="step"><button type="button" data-a="step" data-k="${key}" data-d="-1" aria-label="Restar">−</button><input id="${id}" data-n="${key}" inputmode="numeric" value="${val}" ${name ? `aria-label="${name}"` : ''}><button type="button" data-a="step" data-k="${key}" data-d="1" aria-label="Sumar">+</button></div>`;
+const stepOnly = (key, val, id = 'n-' + key, name = '') => `<div class="step"><button type="button" data-a="step" data-k="${key}" data-d="-1" aria-label="Restar">−</button><input id="${id}" data-n="${key}" inputmode="decimal" value="${val}" ${name ? `aria-label="${name}"` : ''}><button type="button" data-a="step" data-k="${key}" data-d="1" aria-label="Sumar">+</button></div>`;
 
 const screens = {
   home() {
@@ -115,7 +124,7 @@ const screens = {
     ${done.map(x => `<button class="banner" data-a="done" data-id="${esc(x.id)}"><span>Hecha: ${esc(sname(x))}</span><span class="num">${clock(realSec(x))}</span></button>`).join('')}
     ${list.length > 1 ? `<div class="chips">${list.map((x, i) => `<button data-a="sid" data-id="${esc(x.id)}" aria-pressed="${x === s}">${esc(x.name || 'Sesión ' + (i + 1))}</button>`).join('')}</div>` : ''}
     <div class="hdr"><div class="sum"><span>${s?.name ? esc(s.name) : day(ui.day)}</span><span class="num">${s ? clock(planSec(s)) : '00:00'}</span></div><div class="dock"><button class="btn go" data-a="start" ${empty ? 'disabled' : ''}>${icon('play')}${empty ? 'Agregá ejercicios para comenzar' : 'Comenzar sesión'}</button></div></div>
-    <div class="grid">${MK.map(m => { const it = s ? s.mods[m] : [], open = !!db.open[m]; return `<section class="mod ${m}">${modHead(m, it.length ? exs(it.length) : 'Sin ejercicios', it.length ? modSec(s, m) + ' s' : '', open, 'toggle')}${open ? `<div class="mb">
+    <div class="grid">${MK.map(m => { const it = s ? s.mods[m] : [], open = !!db.open[m]; return `<section class="mod ${m}">${modHead(m, it.length ? exs(it.length) : 'Sin ejercicios', it.length ? mins(modSec(s, m)) : '', open, 'toggle')}${open ? `<div class="mb">
       ${it.length && MODS[m].rot ? '<div class="soft leg">Trabajo / rotación / descanso</div>' : ''}${it.map((x, i) => `<button class="ex" data-a="item" data-m="${m}" data-i="${i}"><span>${esc(x.name)}${x.notes ? `<small>${esc(x.notes)}</small>` : ''}</span><span class="t">${detail(x, m)}</span></button>`).join('')}
       ${it.length ? `<div class="laps"><span>Vueltas al módulo</span>${stepOnly('laps.' + m, s.laps[m], 'laps-' + m, 'Vueltas')}</div>` : ''}<button class="add" data-a="pick" data-m="${m}">${icon('plus')}Agregar ejercicios</button></div>` : ''}</section>`; }).join('')}</div>
     <div class="rep">${empty && last ? '<button class="btn" data-a="repeatlast">Repetir la última sesión</button>' : ''}</div>${nav()}`;
@@ -137,19 +146,19 @@ const screens = {
     <div class="cols"><div><label for="f-name">Nombre</label><input id="f-name" data-s="name" value="${esc(s.name)}" placeholder="Sesión de entrenamiento"><label for="f-date">Día</label><input id="f-date" type="date" data-s="date" value="${s.date}">
     <div class="big"><span>Tiempo total<br><span class="soft">${r.start ? 'Empezó a las ' + hour(r.start) : 'Registrada a mano'}</span></span><span class="num">${clock(realSec(s))}</span></div>${strip(r.log)}
     <p class="soft" style="margin-top:10px">Trabajo ${clock(realSec(s) - r.pauses)} + pausas ${clock(r.pauses)}</p></div><div class="two"><h2>Lo que hicieron</h2>
-    ${MK.map(m => { const l = r.log.filter(x => x.mod === m), open = !ui['shut' + m]; return l.length ? `<section class="mod ${m}">${modHead(m, exs(l.length), l.reduce((a, x) => a + x.real, 0) + ' s', open, 'shut')}${open ? `<div class="mb">${l.map(x => `<button class="ex" data-a="log" data-id="${esc(x.id)}"><span>${esc(x.name)}${x.notes ? `<small>${esc(x.notes)}</small>` : ''}</span><span class="t"><span class="num" style="color:#fff">${x.real} s</span><small>${x.plan ? 'Plan: ' + x.plan + ' s' : 'Agregado'}</small></span></button>`).join('')}</div>` : ''}</section>` : ''; }).join('')}
+    ${MK.map(m => { const l = r.log.filter(x => x.mod === m), open = !ui['shut' + m]; return l.length ? `<section class="mod ${m}">${modHead(m, exs(l.length), mins(l.reduce((a, x) => a + x.real, 0)), open, 'shut')}${open ? `<div class="mb">${l.map(x => `<button class="ex" data-a="log" data-id="${esc(x.id)}"><span>${esc(x.name)}${x.notes ? `<small>${esc(x.notes)}</small>` : ''}</span><span class="t"><span class="num" style="color:#fff">${logTime(x.real, m)}</span><small>${x.plan ? 'Plan: ' + logTime(x.plan, m) : 'Agregado'}</small></span></button>`).join('')}</div>` : ''}</section>` : ''; }).join('')}
     <button class="btn" data-a="log">${icon('plus')}Agregar ejercicio que faltó</button></div><div>
     ${stepper('Pausas en total (segundos)', 'pauses', r.pauses)}
     <label for="f-notes">Notas de la sesión</label><textarea id="f-notes" data-s="notes">${esc(s.notes)}</textarea>
     <button class="btn go" data-a="share">Compartir resumen</button><button class="btn" data-a="repeat">Repetir esta sesión</button></div></div>${nav()}`;
   },
   pick() {
-    const p = ui.pick, m = p.m, used = db.lib[m].filter(x => p.edit || !p.sel.includes(x));
-    const f = (id, k, t, v) => `<div><label for="${id}">${t}</label><input id="${id}" data-n="${k}" inputmode="numeric" value="${v}"></div>`;
+    const p = ui.pick, m = p.m, u = p.unit, us = u === 'min' ? 'min' : 's', used = db.lib[m].filter(x => p.edit || !p.sel.includes(x));
+    const f = (id, k, t, v) => `<div><label for="${id}">${t}</label><input id="${id}" data-n="${k}" inputmode="decimal" value="${v}"></div>`;
     return `<div class="bar"><button class="link" data-a="back">${icon('left')}Volver</button></div>
     <div class="ph">${icon(m)}<h1>${MODS[m].name}</h1></div>
     ${db.live ? `<div class="chips">${MK.map(k => `<button data-a="pickmod" data-m="${k}" aria-pressed="${k === m}">${MODS[k].name}</button>`).join('')}</div>` : ''}
-    <div class="cols"><div><div class="box" style="padding-bottom:14px"><div class="three ${MODS[m].rot ? 'four' : ''}">${f('p-w', 'pw', 'Trabajo (s)', p.t[0])}${MODS[m].rot ? f('p-o', 'po', 'Rotación (s)', p.t[3]) : ''}${f('p-r', 'pr', 'Descanso (s)', p.t[1])}${f('p-s', 'ps', 'Series', p.t[2])}</div>${MODS[m].rot ? '<p class="soft" style="margin:10px 0 0">La rotación se usa al cambiar de ejercicio. Entre series del mismo, solo el descanso.</p>' : ''}</div>
+    <div class="cols"><div><div class="box" style="padding-bottom:14px">${MODS[m].unit ? seg(u) : ''}<div class="three ${MODS[m].rot ? 'four' : ''}">${f('p-w', 'pw', `Trabajo (${us})`, shown('pw'))}${MODS[m].rot ? f('p-o', 'po', 'Rotación (s)', p.t[3]) : ''}${f('p-r', 'pr', `Descanso (${us})`, shown('pr'))}${f('p-s', 'ps', 'Series', p.t[2])}</div>${MODS[m].rot ? '<p class="soft" style="margin:10px 0 0">La rotación se usa al cambiar de ejercicio. Entre series del mismo, solo el descanso.</p>' : ''}</div>
     <form class="row" data-form="lib"><input id="newex" aria-label="Ejercicio" placeholder="Escribí un ejercicio" autocomplete="off" autocapitalize="sentences" enterkeyhint="done"><button class="btn" style="margin:0;flex:0 0 96px">Sumar</button></form>
     ${p.sel.length ? `<div class="box" style="margin-top:12px">${p.sel.map((x, i) => `<div class="ex"><span>${i + 1}. ${esc(x)}</span><button class="ib" data-a="unsel" data-i="${i}" aria-label="Quitar ${esc(x)}">${icon('trash')}</button></div>`).join('')}</div>` : ''}</div>
     <div class="two">${used.length ? `<div class="sum" style="margin-top:14px"><b>Los que ya escribiste</b><button class="link" data-a="edlib">${p.edit ? 'Listo' : 'Borrar alguno'}</button></div><div class="box">${used.map(x => `<button class="ex ${p.edit ? 'danger' : ''}" data-a="${p.edit ? 'rmlib' : 'sel'}" data-x="${esc(x)}"><span>${esc(x)}</span>${p.edit ? icon('trash') : `<span class="plus">${icon('plus')}</span>`}</button>`).join('')}</div>` : ''}</div></div>
@@ -178,8 +187,8 @@ function drawSheet() {
   const { mode, data: d, title } = sheet;
   const name = `<label for="d-name">Nombre</label><input id="d-name" data-f="name" value="${esc(d?.name)}">`, notes = `<label for="d-notes">Notas</label><textarea id="d-notes" data-f="notes">${esc(d?.notes)}</textarea>`;
   $('#sheet').innerHTML = `<h2>${esc(title)}</h2>` + ({
-    item: () => name + stepper('Trabajo (segundos)', 'work', d.work) + (sheet.rot ? stepper('Rotación (segundos)', 'rot', d.rot) : '') + stepper('Descanso (segundos)', 'rest', d.rest) + stepper('Series', 'sets', d.sets) + `<p class="soft" id="eq" style="margin-top:12px">${eq()}</p>${notes}${okRow}<div class="row"><button class="btn" data-a="mv" data-d="-1" ${sheet.i ? '' : 'disabled'}>Subir</button><button class="btn" data-a="mv" data-d="1" ${sheet.i < sheet.len - 1 ? '' : 'disabled'}>Bajar</button><button class="btn danger" data-a="rm">Quitar</button></div>`,
-    log: () => (sheet.add ? `<label for="d-mod">Módulo</label><select id="d-mod" data-f="mod">${MK.map(m => `<option value="${m}" ${m === d.mod ? 'selected' : ''}>${MODS[m].name}</option>`).join('')}</select>` : '') + name + stepper('Duración real (segundos)', 'real', d.real) + `<p class="soft" id="eq" style="margin-top:12px">${eq()}</p>${notes}${okRow}${sheet.add ? '' : '<button class="btn danger" data-a="rm">Quitar ejercicio</button>'}`,
+    item: () => name + (sheet.unit ? '<div style="height:16px"></div>' + seg(sheet.unit) : '') + stepper(`Trabajo (${uname(sheet.unit)})`, 'work', shown('work')) + (sheet.rot ? stepper('Rotación (segundos)', 'rot', d.rot) : '') + stepper(`Descanso (${uname(sheet.unit)})`, 'rest', shown('rest')) + stepper('Series', 'sets', d.sets) + `<p class="soft" id="eq" style="margin-top:12px">${eq()}</p>${notes}${okRow}<div class="row"><button class="btn" data-a="mv" data-d="-1" ${sheet.i ? '' : 'disabled'}>Subir</button><button class="btn" data-a="mv" data-d="1" ${sheet.i < sheet.len - 1 ? '' : 'disabled'}>Bajar</button><button class="btn danger" data-a="rm">Quitar</button></div>`,
+    log: () => (sheet.add ? `<label for="d-mod">Módulo</label><select id="d-mod" data-f="mod">${MK.map(m => `<option value="${m}" ${m === d.mod ? 'selected' : ''}>${MODS[m].name}</option>`).join('')}</select>` : '') + name + (MODS[d.mod].unit ? '<div style="height:16px"></div>' + seg(sheet.unit) : '') + stepper(`Duración real (${uname(sheet.unit)})`, 'real', shown('real')) + `<p class="soft" id="eq" style="margin-top:12px">${eq()}</p>${notes}${okRow}${sheet.add ? '' : '<button class="btn danger" data-a="rm">Quitar ejercicio</button>'}`,
     note: () => notes + okRow,
     menu: () => name + stepper('Pausa entre módulos (segundos)', 'trans', d.trans) + notes + okRow + `<button class="btn" data-a="manual" ${count(d) ? '' : 'disabled'}>Registrar sin cronómetro</button><button class="btn" data-a="another">Crear otra sesión este día</button><button class="btn danger" data-a="del">Eliminar sesión</button>`,
     live: () => '<button class="btn" data-a="restart">Reiniciar este ejercicio</button><button class="btn go" data-a="finish">Finalizar sesión</button><button class="btn danger" data-a="discard">Descartar los tiempos</button><button class="btn" data-a="cancel">Volver al cronómetro</button>'
@@ -190,12 +199,24 @@ const inPick = (i, min, max) => [min, max, () => ui.pick.t[i], v => ui.pick.t[i]
 const nums = { work: inSheet('work', 1, 36000), rest: inSheet('rest', 0, 3600), sets: inSheet('sets', 1, 99), real: inSheet('real', 0, 86400), trans: inSheet('trans', 0, 1800), pw: inPick(0, 1, 36000), pr: inPick(1, 0, 3600), ps: inPick(2, 1, 99), po: inPick(3, 0, 3600), rot: inSheet('rot', 0, 3600),
   pauses: [0, 36000, () => find(ui.id).rec.pauses, v => find(ui.id).rec.pauses = v] };
 for (const m of MK) nums['laps.' + m] = [1, 20, () => cur().laps[m], v => cur().laps[m] = v];
-function setNum(k, raw) {
-  const [min, max, get, set] = nums[k]; set(int(raw === '' ? NaN : raw, min, max, get()));
-  if (sheet || ui.pick) { const e = $(`[data-n="${k}"]`); if (e) e.value = get(); if ($('#eq')) $('#eq').textContent = eq(); } else { save(); render(); }
+// Los tiempos se guardan en segundos; si el campo está en minutos se convierte al mostrar y al leer
+const TIMES = ['work', 'rest', 'real', 'pw', 'pr'];
+const isMin = k => TIMES.includes(k) && (sheet || ui.pick)?.unit === 'min';
+const shown = k => { const v = nums[k][2](); return isMin(k) ? String(+(v / 60).toFixed(2)).replace('.', ',') : v; };
+function setSec(k, v) {
+  const [min, max, get, set] = nums[k]; set(int(v, min, max, get()));
+  if (sheet || ui.pick) { const e = $(`[data-n="${k}"]`); if (e) e.value = shown(k); if ($('#eq')) $('#eq').textContent = eq(); } else { save(); render(); }
 }
-// Los botones + y − avanzan de a 5 s, y de a 30 s cuando el tiempo es largo
-const inc = (k, v, d) => /sets|laps/.test(k) ? v + d : v + d * ((d > 0 ? v >= 120 : v > 120) ? 30 : 5);
+function setNum(k, raw) {
+  raw = String(raw).trim().replace(',', '.'); if (raw === String(shown(k)).replace(',', '.')) return;
+  setSec(k, raw === '' ? NaN : raw * (isMin(k) ? 60 : 1));
+}
+// Los botones + y − avanzan de a 1 min, o de a 5 s (30 s cuando el tiempo es largo)
+function inc(k, v, d) {
+  if (/sets|laps/.test(k)) return v + d;
+  if (isMin(k)) return v + d * 60 < nums[k][0] ? v : v + d * 60;
+  return v + d * ((d > 0 ? v >= 120 : v > 120) ? 30 : 5);
+}
 
 /* ---------- Cronómetro ----------
    Usa la hora real, así sigue bien aunque se bloquee la pantalla o se cierre la app.
@@ -263,7 +284,7 @@ function renderLive() {
     head = MODS[g.mod].name; label = l.pausedAt ? 'En pausa' : over ? 'Tiempo cumplido' : { work: 'Trabajo', rot: 'Rotación', rest: 'Descanso' }[x.kind];
     name = x.kind !== 'work' && next ? (x.kind === 'rot' ? 'Rotan a: ' : 'Sigue: ') + next.it.name : x.it.name; pill = `${k} / ${works.length}`;
     sub = x.kind !== 'work' ? '' : next ? 'Después: ' + next.it.name : nextSeg ? 'Después: ' + MODS[nextSeg.mod].name : 'Último ejercicio';
-  } else if (g) { head = 'Pausa entre módulos'; label = 'Pausa'; name = 'Sigue: ' + MODS[g.mod].name; sub = exs(g.items.length) + ', ' + sum(st) + ' s'; }
+  } else if (g) { head = 'Pausa entre módulos'; label = 'Pausa'; name = 'Sigue: ' + MODS[g.mod].name; sub = exs(g.items.length) + ', ' + mins(sum(st)); }
   else { head = 'Sesión completa'; label = 'Terminaron'; name = 'Tocá Finalizar para guardar'; }
   const app = $('#app'); app.className = 'live p-' + cls;
   app.innerHTML = `<div class="bar" style="margin-top:0"><button class="ib" data-a="livemenu" aria-label="Opciones">${icon('menu')}</button><b>${head}</b>${x ? `<button class="ib" data-a="pause" aria-label="${l.pausedAt ? 'Seguir' : 'Pausar'}">${icon(l.pausedAt ? 'play' : 'pause')}</button>` : '<span style="width:48px"></span>'}</div>
@@ -328,7 +349,7 @@ async function importData(file) {
 }
 async function shareSummary(s) {
   const out = [`${sname(s)} (${day(s.date).replace('Hoy, ', '')})`, `Tiempo total: ${clock(realSec(s))}`];
-  for (const m of MK) { const l = s.rec.log.filter(x => x.mod === m); if (l.length) out.push('', `${MODS[m].name}: ${l.reduce((a, x) => a + x.real, 0)} s`, ...l.map(x => `- ${x.name}: ${x.real} s${x.notes ? ' (' + x.notes.replace(/\n/g, ', ') + ')' : ''}`)); }
+  for (const m of MK) { const l = s.rec.log.filter(x => x.mod === m); if (l.length) out.push('', `${MODS[m].name}: ${mins(l.reduce((a, x) => a + x.real, 0))}`, ...l.map(x => `- ${x.name}: ${logTime(x.real, m)}${x.notes ? ' (' + x.notes.replace(/\n/g, ', ') + ')' : ''}`)); }
   if (s.notes) out.push('', s.notes);
   const text = out.join('\n');
   try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Resumen copiado'); } } catch (e) { if (e.name !== 'AbortError') toast('No se pudo compartir.'); }
@@ -340,7 +361,7 @@ function repeat(o, date) {
 }
 
 /* ---------- Acciones ---------- */
-const openPick = m => { ui.pick = { m, sel: [], edit: false, t: [0, 1, 2, 3].map(i => int(db.defs[m]?.[i], i % 2 ? 0 : 1, 36000, MODS[m].def[i])) }; render(); scrollTo(0, 0); };
+const openPick = m => { ui.pick = { m, sel: [], edit: false, unit: MODS[m].unit ? db.units[m] || 'min' : '', t: [0, 1, 2, 3].map(i => int(db.defs[m]?.[i], i % 2 ? 0 : 1, 36000, MODS[m].def[i])) }; render(); scrollTo(0, 0); };
 // Guarda lo escrito a mano para no tener que volver a tipearlo otro día
 function addTyped(v) {
   if (!v) return; const p = ui.pick, l = db.lib[p.m], x = l.find(y => y.toLowerCase() === v.toLowerCase()) || v;
@@ -367,15 +388,19 @@ const actions = {
   repeatlast() { const c = cur(), o = db.sessions.filter(x => count(x) && x !== c).sort((a, b) => a.date < b.date ? 1 : -1)[0]; repeat(o, ui.day); },
   item(e) {
     const s = cur(), l = s.mods[e.m], i = +e.i;
-    openSheet({ mode: 'item', title: 'Editar ejercicio', rot: MODS[e.m].rot, i, len: l.length, data: { ...l[i] }, save: d => l[i] = cleanItem(d), remove: () => l.splice(i, 1), move: d => { l[i] = cleanItem(sheet.data); [l[i], l[i + d]] = [l[i + d], l[i]]; } });
+    openSheet({ mode: 'item', title: 'Editar ejercicio', rot: MODS[e.m].rot, unit: MODS[e.m].unit ? unitOf(l[i], e.m) : '', i, len: l.length, data: { ...l[i] }, save: d => l[i] = cleanItem(d), remove: () => l.splice(i, 1), move: d => { l[i] = cleanItem(sheet.data); [l[i], l[i + d]] = [l[i + d], l[i]]; } });
   },
   mv(e) { sheet.move(+e.d); save(); closeSheet(); render(); },
   log(e) {
     const l = find(ui.id).rec.log, i = l.findIndex(x => x.id === e.id), add = i < 0;
-    openSheet({ mode: 'log', add, title: add ? 'Ejercicio que faltó' : 'Editar lo realizado', data: add ? { ...cleanLog({ real: 300 }), name: '' } : { ...l[i] },
+    openSheet({ mode: 'log', add, unit: MODS[add ? 'pelota' : l[i].mod].unit ? (add || l[i].real % 60 === 0 ? 'min' : 's') : '', title: add ? 'Ejercicio que faltó' : 'Editar lo realizado', data: add ? { ...cleanLog({ real: 300 }), name: '' } : { ...l[i] },
       save: d => { d = cleanLog(d); if (add) { l.push(d); find(ui.id).mods[d.mod].push(cleanItem({ name: d.name, work: d.real })); } else l[i] = d; }, remove: () => l.splice(i, 1) });
   },
-  step: e => setNum(e.k, inc(e.k, nums[e.k][2](), +e.d)),
+  step: e => setSec(e.k, inc(e.k, nums[e.k][2](), +e.d)),
+  unit(e) {
+    if (!sheet) return keepText(() => { ui.pick.unit = e.v; });
+    sheet.unit = e.v; if (sheet.mode === 'item') sheet.data.unit = e.v; drawSheet();
+  },
   cancel: closeSheet,
   ok() { sheet.save(sheet.data); save(); closeSheet(); render(); },
   rm() { if (!confirm('¿Quitar este ejercicio?')) return; sheet.remove(); save(); closeSheet(); render(); },
@@ -387,8 +412,8 @@ const actions = {
   unsel(e) { keepText(() => ui.pick.sel.splice(+e.i, 1)); },
   addsel() {
     addTyped(pending()); const { m, sel, t } = ui.pick; if (!sel.length) return $('#newex').focus();
-    const items = sel.map(name => cleanItem({ name, work: t[0], rest: t[1], sets: t[2], rot: MODS[m].rot ? t[3] : 0 }));
-    db.defs[m] = t; ui.pick = null;
+    const items = sel.map(name => cleanItem({ name, unit: ui.pick.unit, work: t[0], rest: t[1], sets: t[2], rot: MODS[m].rot ? t[3] : 0 }));
+    db.defs[m] = t; db.units[m] = ui.pick.unit; ui.pick = null;
     if (db.live) { find(db.live.id).mods[m].push(...items.map(x => ({ ...x }))); addLive(m, items); } else { ensure().mods[m].push(...items); db.open[m] = true; }
     save(); render(); toast(`${exs(items.length)} en ${MODS[m].name}`); if (!db.live) $(`.mod.${m}`)?.scrollIntoView({ block: 'center' });
   },
@@ -419,7 +444,8 @@ document.addEventListener('input', e => {
 });
 document.addEventListener('change', e => {
   const t = e.target;
-  if (t.dataset.n) setNum(t.dataset.n, t.value);
+  if (t.id === 'd-mod') { sheet.unit = MODS[t.value].unit ? 'min' : ''; drawSheet(); }
+  else if (t.dataset.n) setNum(t.dataset.n, t.value);
   else if ('loud' in t.dataset) { db.loud = t.checked; save(); audio(); }
   else if (t.id === 'file' && t.files[0]) { importData(t.files[0]); t.value = ''; }
 });
