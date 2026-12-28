@@ -1,2 +1,2 @@
-{"name":"Mis sesiones de entrenamiento","short_name":"Sesiones","lang":"es","start_url":"./","scope":"./","display":"standalone","orientation":"portrait","background_color":"#edf1ea","theme_color":"#edf1ea",
+{"name":"SDE - Entrená mejor","short_name":"SDE","lang":"es","start_url":"./","scope":"./","display":"standalone","orientation":"portrait","background_color":"#080c14","theme_color":"#080c14",
 "icons":[{"src":"icon-192.png","sizes":"192x192","type":"image/png"},{"src":"icon-512.png","sizes":"512x512","type":"image/png"}]}
