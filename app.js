@@ -76,7 +76,11 @@ function cleanGames(g) {
    Cada sesión y cada jugador pertenece a un equipo. Los ejercicios escritos se comparten entre equipos.
    Lo cargado antes de que hubiera equipos queda con team vacío hasta que se elige de cuál es. */
 const TEAMS = [{ id: 't-seleccion-hsm', name: 'Selección - HSM' }, { id: 't-girona', name: 'Girona' }];
-const cleanTeams = l => (Array.isArray(l) ? l : TEAMS).map(t => ({ id: String(t.id || uid()), name: String(t.name || 'Equipo').trim() }));
+// Escudo: el que se elige desde el celular (img, guardado con el equipo) o uno de los que trae la app
+const CRESTS = { 't-seleccion-hsm': 'escudos/hsm.png', 't-girona': 'escudos/girona.png' };
+const okImg = x => typeof x === 'string' && x.length < 600000 && /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(x) ? x : '';
+const crest = t => { const src = t && (t.img || CRESTS[t.id]); return src ? `<img class="crest" src="${src}" alt="">` : icon('shield'); };
+const cleanTeams = l => (Array.isArray(l) ? l : TEAMS).map(t => ({ id: String(t.id || uid()), name: String(t.name || 'Equipo').trim(), img: okImg(t.img) }));
 const team = () => db.teams.find(t => t.id === db.team);
 const mine = () => db.sessions.filter(s => s.team === db.team);
 const squad = () => db.games.players.filter(p => p.team === db.team);
@@ -147,7 +151,7 @@ const cur = () => { const l = planned(ui.day); return l.find(s => s.id === ui.si
 function ensure() { let s = cur(); if (!s) { s = cleanSession({ team: db.team, date: ui.day }); db.sessions.push(s); } ui.sid = s.id; return s; }
 const tidy = () => { db.sessions = db.sessions.filter(s => s.rec || count(s) || s.name || s.notes || s.id === ui.sid); };
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 3000); }
-const nav = () => `<nav><img class="side" src="logo.svg" alt=""><button class="team side-t" data-a="tab" data-v="teams" aria-label="Cambiar de equipo">${icon('shield')}<span>${esc(team()?.name)}</span>${icon('swap')}</button>${[['home', 'Inicio', 'home'], ['hist', 'Historial', 'bars'], ['games', 'Juegos', 'brain'], ['conf', 'Configuración', 'cog']].map(([k, t, i]) => `<button data-a="tab" data-v="${k}" ${ui.tab === k || (k === 'hist' && ui.tab === 'done') || (k === 'games' && (ui.tab === 'game' || ui.tab === 'player')) ? 'aria-current="page"' : ''}>${icon(i)}${t}</button>`).join('')}</nav>`;
+const nav = () => `<nav><img class="side" src="logo.svg" alt=""><button class="team side-t" data-a="tab" data-v="teams" aria-label="Cambiar de equipo">${crest(team())}<span>${esc(team()?.name)}</span>${icon('swap')}</button>${[['home', 'Inicio', 'home'], ['hist', 'Historial', 'bars'], ['games', 'Juegos', 'brain'], ['conf', 'Configuración', 'cog']].map(([k, t, i]) => `<button data-a="tab" data-v="${k}" ${ui.tab === k || (k === 'hist' && ui.tab === 'done') || (k === 'games' && (ui.tab === 'game' || ui.tab === 'player')) ? 'aria-current="page"' : ''}>${icon(i)}${t}</button>`).join('')}</nav>`;
 const modHead = (m, sub, right, open, act) => `<button class="mh ${m}" data-a="${act}" data-m="${m}" aria-expanded="${open}"><span class="tile">${icon(m)}</span><span class="tx"><b>${MODS[m].name}</b><span class="soft">${sub.replace(/ (k?m)$/, "&nbsp;$1")}</span></span><span class="num">${right}</span><span class="ch">${icon('down')}</span></button>`;
 const seg = u => `<div class="seg" role="group" aria-label="Unidad de tiempo"><button type="button" data-a="unit" data-v="min" aria-pressed="${u === 'min'}">Minutos</button><button type="button" data-a="unit" data-v="s" aria-pressed="${u === 's'}">Segundos</button></div>`;
 const uname = u => u === 'min' ? 'minutos' : 'segundos';
@@ -158,7 +162,7 @@ const screens = {
   teams() {
     const o = orphans();
     return `<img class="logo" src="logo.svg" alt="SDE"><div class="tag">ENTRENÁ MEJOR</div><h1>¿Qué equipo entrenás hoy?</h1>
-    <div class="tl">${db.teams.map(t => `<div class="tc"><button data-a="team" data-id="${esc(t.id)}"><span class="tile">${icon('shield')}</span><span><b>${esc(t.name)}</b><span class="soft">${amount(db.sessions.filter(s => s.team === t.id && (s.rec || count(s))).length, db.games.players.filter(p => p.team === t.id).length) || 'Sin datos todavía'}</span></span></button><button class="ib" data-a="editteam" data-id="${esc(t.id)}" aria-label="Editar ${esc(t.name)}">${icon('pencil')}</button></div>`).join('')}
+    <div class="tl">${db.teams.map(t => `<div class="tc"><button data-a="team" data-id="${esc(t.id)}"><span class="tile ${t.img || CRESTS[t.id] ? 'has' : ''}">${crest(t)}</span><span><b>${esc(t.name)}</b><span class="soft">${amount(db.sessions.filter(s => s.team === t.id && (s.rec || count(s))).length, db.games.players.filter(p => p.team === t.id).length) || 'Sin datos todavía'}</span></span></button><button class="ib" data-a="editteam" data-id="${esc(t.id)}" aria-label="Editar ${esc(t.name)}">${icon('pencil')}</button></div>`).join('')}
     <button class="btn newteam" data-a="newteam">${icon('plus')}Agregar equipo</button></div>
     ${o.s.length || o.p.length ? `<p class="soft" style="margin-top:20px">Tenés ${amount(o.s.length, o.p.length)} sin equipo. Entrá al equipo que corresponda y te pregunto si son de ahí.</p>` : ''}`;
   },
@@ -168,7 +172,7 @@ const screens = {
     const days = 'LMMJVSD'.split('').map((l, i) => { const d = addDays(mon, i), has = mine().filter(x => x.date === d && (x.rec || count(x))); return `<button data-a="day" data-v="${d}" aria-pressed="${d === ui.day}" aria-label="${day(d)}" class="${has.length ? 'dot' : ''} ${has.length && has.every(x => x.rec) ? 'ok' : ''}">${d === ymd() ? 'Hoy' : l}<b>${+d.slice(8)}</b></button>`; }).join('');
     const last = mine().filter(x => count(x) && x !== s).sort((a, b) => a.date < b.date ? 1 : -1)[0], empty = !s || !count(s);
     return `<div class="bar"><button class="ib" data-a="menu" aria-label="Opciones de la sesión">${icon('menu')}<span class="dk">Opciones de la sesión</span></button><button class="ib" data-a="tab" data-v="hist" aria-label="Historial">${icon('bars')}</button></div>
-    <img class="logo" src="logo.svg" alt="SDE"><button class="team" data-a="tab" data-v="teams" aria-label="Cambiar de equipo. Ahora: ${esc(team()?.name)}">${icon('shield')}<span>${esc(team()?.name)}</span>${icon('swap')}</button>
+    <img class="logo" src="logo.svg" alt="SDE"><button class="team" data-a="tab" data-v="teams" aria-label="Cambiar de equipo. Ahora: ${esc(team()?.name)}">${crest(team())}<span>${esc(team()?.name)}</span>${icon('swap')}</button>
     <div class="week"><button class="ib" data-a="day" data-v="${addDays(ui.day, -7)}" aria-label="Semana anterior">${icon('left')}</button><div class="days">${days}</div><button class="ib" data-a="day" data-v="${addDays(ui.day, 7)}" aria-label="Semana siguiente">${icon('right')}</button></div>
     ${done.map(x => `<button class="banner" data-a="done" data-id="${esc(x.id)}"><span>Hecha: ${esc(sname(x))}</span><span class="num">${clock(realSec(x))}</span></button>`).join('')}
     ${list.length > 1 ? `<div class="chips">${list.map((x, i) => `<button data-a="sid" data-id="${esc(x.id)}" aria-pressed="${x === s}">${esc(x.name || 'Sesión ' + (i + 1))}</button>`).join('')}</div>` : ''}
@@ -248,7 +252,7 @@ function drawSheet() {
     log: () => (sheet.add ? `<label for="d-mod">Módulo</label><select id="d-mod" data-f="mod">${MK.map(m => `<option value="${m}" ${m === d.mod ? 'selected' : ''}>${MODS[m].name}</option>`).join('')}</select>` : '') + name + (MODS[d.mod].unit ? '<div style="height:16px"></div>' + seg(sheet.unit) : '') + stepper(`Duración real (${uname(sheet.unit)})`, 'real', shown('real')) + (MODS[d.mod].own ? stepper('Distancia total (metros)', 'dist', d.dist) : '') + `<p class="soft" id="eq" style="margin-top:12px">${eq()}</p>${notes}${okRow}${sheet.add ? '' : '<button class="btn danger" data-a="rm">Quitar ejercicio</button>'}`,
     note: () => notes + okRow,
     player: () => name + okRow,
-    team: () => name + okRow + (sheet.id ? '<button class="btn danger" data-a="rmteam">Eliminar equipo</button>' : ''),
+    team: () => name + `<div class="cr"><span class="tile ${d.img || CRESTS[d.id] ? 'has' : ''}">${crest(d)}</span><button class="btn" data-a="pickcrest">${d.img || CRESTS[d.id] ? 'Cambiar escudo' : 'Elegir escudo'}</button><input type="file" id="crest-file" accept="image/*" hidden></div>` + okRow + (sheet.id ? '<button class="btn danger" data-a="rmteam">Eliminar equipo</button>' : ''),
     claim: () => `<p style="margin-top:12px">Tenés ${amount(orphans().s.length, orphans().p.length)} sin equipo. ¿Son de ${esc(team().name)}?</p><button class="btn go" data-a="claim">Sí, son de este equipo</button><button class="btn" data-a="cancel">No, son de otro</button>`,
     menu: () => name + stepper('Pausa entre módulos (segundos)', 'trans', d.trans) + notes + okRow + `<button class="btn" data-a="manual" ${count(d) ? '' : 'disabled'}>Registrar sin cronómetro</button><button class="btn" data-a="another">Crear otra sesión este día</button><button class="btn danger" data-a="del">Eliminar sesión</button>`,
     live: () => '<button class="btn" data-a="restart">Reiniciar este ejercicio</button><button class="btn go" data-a="finish">Finalizar sesión</button><button class="btn danger" data-a="discard">Descartar los tiempos</button><button class="btn" data-a="cancel">Volver al cronómetro</button>'
@@ -405,7 +409,7 @@ async function importData(file) {
     const list = d.sessions.map(cleanSession), ids = new Set(list.map(s => s.id));
     if (!confirm(`La copia tiene ${list.length} sesiones y ${d.games?.players?.length || 0} jugadores. Se suman a lo tuyo; las sesiones que ya existan se reemplazan por las de la copia. ¿Continuar?`)) return;
     const to = {}; // equipos de la copia -> equipos de acá (por identificador o por nombre)
-    for (const t of Array.isArray(d.teams) ? cleanTeams(d.teams) : []) { let y = db.teams.find(z => z.id === t.id) || db.teams.find(z => sameName(z.name, t.name)); if (!y) db.teams.push(y = t); to[t.id] = y.id; }
+    for (const t of Array.isArray(d.teams) ? cleanTeams(d.teams) : []) { let y = db.teams.find(z => z.id === t.id) || db.teams.find(z => sameName(z.name, t.name)); if (!y) db.teams.push(y = t); else y.img ||= t.img; to[t.id] = y.id; }
     list.forEach(s => s.team = to[s.team] || '');
     db.sessions = db.sessions.filter(s => !ids.has(s.id)).concat(list);
     if (d.lib) { const l = cleanLib(d.lib, d.own); for (const m of MK) db.lib[m] = [...new Set([...db.lib[m], ...l[m]])]; }
@@ -439,11 +443,20 @@ function addTyped(v) {
 }
 function keepText(fn) { const t = $('#newex').value; fn(); render(); $('#newex').value = t; typed(); }
 const typed = () => { $('[data-a=addsel]').textContent = addLabel(pending() ? 1 : 0); };
-// Guarda el nombre de un equipo nuevo o existente
+// Achica la imagen elegida para que ocupe poco y la deja en la ventana del equipo
+async function loadCrest(file) {
+  const url = URL.createObjectURL(file), im = new Image();
+  try {
+    im.src = url; await im.decode(); const k = Math.min(1, 256 / Math.max(im.naturalWidth, im.naturalHeight)), c = document.createElement('canvas');
+    c.width = Math.max(1, Math.round(im.naturalWidth * k)); c.height = Math.max(1, Math.round(im.naturalHeight * k)); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height);
+    if (sheet?.mode === 'team') { sheet.data.img = okImg(c.toDataURL('image/png')); drawSheet(); }
+  } catch { toast('No se pudo abrir esa imagen.'); } finally { URL.revokeObjectURL(url); }
+}
+// Guarda el nombre y el escudo de un equipo nuevo o existente
 function saveTeam(t, d) {
   const name = d.name.trim().slice(0, 40);
   if (!name || db.teams.some(x => x !== t && sameName(x.name, name))) return toast(name ? 'Ya hay un equipo con ese nombre.' : 'Escribí un nombre.');
-  if (t) t.name = name; else db.teams.push({ id: uid(), name });
+  if (t) Object.assign(t, { name, img: d.img }); else db.teams.push({ id: uid(), name, img: d.img });
 }
 const actions = {
   tab: e => { if (e.v === 'home') ui.day = ui.tab === 'home' ? ymd() : ui.day; go(e.v); },
@@ -452,8 +465,9 @@ const actions = {
     const o = orphans(); if (o.s.length || o.p.length) openSheet({ mode: 'claim', title: 'Lo que ya tenías cargado' });
   },
   claim() { claim(); save(); closeSheet(); render(); toast('Listo, ya están en ' + team().name); },
-  newteam() { openSheet({ mode: 'team', title: 'Nuevo equipo', data: { name: '' }, save: d => saveTeam(null, d) }); $('#d-name').focus(); },
+  newteam() { openSheet({ mode: 'team', title: 'Nuevo equipo', data: { name: '', img: '' }, save: d => saveTeam(null, d) }); $('#d-name').focus(); },
   editteam(e) { const t = db.teams.find(x => x.id === e.id); openSheet({ mode: 'team', id: t.id, title: 'Editar equipo', data: { ...t }, save: d => saveTeam(t, d) }); },
+  pickcrest: () => $('#crest-file').click(),
   rmteam() {
     const t = db.teams.find(x => x.id === sheet.id), s = db.sessions.filter(x => x.team === t.id), p = new Set(db.games.players.filter(x => x.team === t.id).map(x => x.id)), n = amount(s.length, p.size);
     if (!confirm(`¿Eliminar ${t.name}?${n ? ` También se borran ${n} con todos sus registros.` : ''} No se puede deshacer.`)) return;
@@ -541,6 +555,7 @@ document.addEventListener('change', e => {
   if (t.id === 'd-mod') { sheet.unit = MODS[t.value].unit ? 'min' : ''; drawSheet(); }
   else if (t.dataset.n) setNum(t.dataset.n, t.value);
   else if ('loud' in t.dataset) { db.loud = t.checked; save(); audio(); }
+  else if (t.id === 'crest-file' && t.files[0]) loadCrest(t.files[0]);
   else if (t.id === 'file' && t.files[0]) { importData(t.files[0]); t.value = ''; }
 });
 

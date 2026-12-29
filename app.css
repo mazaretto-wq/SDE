@@ -164,3 +164,6 @@ dialog::backdrop{background:#000b}dialog h2{margin:0 0 4px}
 .side-t{display:none}
 @media(min-width:900px){.home>.team{display:none}nav .side-t{display:flex;flex-direction:row;font-size:15px;min-height:46px;margin:-8px 0 16px;padding:0 12px;gap:8px;color:#fff}nav .side-t span{flex:1;text-align:left}}
 @media(min-width:700px){#app.teams{background:none}}
+.crest{display:block;width:60px;height:60px;object-fit:contain}.tc .tile.has,.cr .tile.has{background:#eef0f6}
+.team .crest{width:26px;height:26px;flex:none}
+.cr{display:flex;align-items:center;gap:14px;margin-top:16px}.cr .tile{width:80px;height:80px;border-radius:14px;background:#c2500a;display:grid;place-items:center;flex:none}.cr .btn{margin:0;flex:1}
