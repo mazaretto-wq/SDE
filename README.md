@@ -6,7 +6,7 @@ La solapa Juegos (`games.js`) tiene juegos de reacción, decisión y atención p
 
 Al abrir se elige el equipo; cada uno tiene sus propias sesiones, historial y jugadores.
 
-Los datos se guardan en el aparato y, si la persona entra con su usuario, se comparten entre sus aparatos con Firebase (`nube.js`; `vendor/firebase.js` es el SDK oficial empaquetado). No se suben a este repositorio. Las reglas de la base están en `firestore.rules`: cada usuario ve solo lo suyo. No necesita compilación: son archivos estáticos publicados con GitHub Pages.
+Los datos se guardan en el aparato y, si se usa el mismo código en varios, se comparten entre ellos con Firebase, sin usuarios (`nube.js`; `vendor/firebase.js` es el SDK oficial empaquetado). No se suben a este repositorio. Las reglas de la base están en `firestore.rules`: solo se entra sabiendo el código. El código no va en este repositorio. No necesita compilación: son archivos estáticos publicados con GitHub Pages.
 
 Al cambiar cualquier archivo, subir el número de versión en `sw.js` para que los celulares se actualicen.
 

@@ -1,9 +1,10 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Cada usuario entra solo a sus propios datos
-    match /users/{uid}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == uid;
+    // Solo se entra sabiendo el código. No se puede pedir la lista de códigos.
+    match /espacios/{codigo}/{tipo}/{id} {
+      allow read, write: if codigo.matches('^[A-HJKMNP-Z2-9]{12}$')
+        && tipo in ['teams', 'sessions', 'players', 'meta'];
     }
   }
 }

@@ -2,15 +2,20 @@
 /* Sincronización con Firebase.
    La app siempre trabaja con los datos del aparato (db). Acá se comparan con lo último que se sabe que
    está en la nube (shadow: una huella de cada campo), se suben las diferencias y se bajan las ajenas.
+   No hay usuarios: los aparatos que comparten datos usan un mismo código, que se escribe una sola vez en cada uno.
    Si no hay internet, las diferencias quedan pendientes y se suben cuando vuelve la conexión. */
 const FB = { apiKey: 'AIzaSyC6wE3GqQgj9iUnFawPp2G7a13K0iWBZw8', authDomain: 'fir-d-e-535cd.firebaseapp.com', projectId: 'fir-d-e-535cd', storageBucket: 'fir-d-e-535cd.firebasestorage.app', messagingSenderId: '262288131176', appId: '1:262288131176:web:3e858adeaf249e601767dd' };
 const CK = 'sde-nube', COLS = ['teams', 'sessions', 'players', 'meta'];
-const cloud = { state: 'off', email: '', uid: '', shadow: {}, first: true, at: 0, latest: {}, inflight: new Map(), stops: [], stale: false };
-try { const c = JSON.parse(localStorage.getItem(CK)); if (c) Object.assign(cloud, { uid: c.uid || '', email: c.email || '', shadow: c.shadow || {}, first: c.first !== false, on: !!c.on, at: c.at || 0, rev: c.rev || '' }); } catch {}
+// Código: 12 letras y números, sin los que se confunden (0, O, 1, I, L)
+const ABC = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789', okCode = c => { const x = String(c || '').toUpperCase().replace(/[^A-Z0-9]/g, ''); return x.length === 12 && [...x].every(l => ABC.includes(l)) ? x : ''; };
+const showCode = c => c.replace(/(.{4})(?=.)/g, '$1-');
+function newCode() { let c = ''; while (c.length < 12) { const [n] = crypto.getRandomValues(new Uint8Array(1)); if (n < 248) c += ABC[n % 31]; } return c; }
+const cloud = { state: 'off', code: '', shadow: {}, first: true, at: 0, latest: {}, inflight: new Map(), stops: [], stale: false };
+try { const c = JSON.parse(localStorage.getItem(CK)); if (c) Object.assign(cloud, { code: okCode(c.code), shadow: c.shadow || {}, first: c.first !== false, on: !!c.on && !!okCode(c.code), at: c.at || 0, rev: c.rev || '' }); } catch {}
 // La marca (rev) se guarda junto con los datos. Si no coincide, este aparato perdió datos o no pudo guardarlos:
 // se vuelve a juntar todo, para no confundirlo con algo borrado a propósito y borrarlo también de la nube.
 try { if (!cloud.first && JSON.parse(localStorage.getItem(KEY))?.rev !== cloud.rev) cloud.first = true; } catch { cloud.first = true; }
-const keep = () => { try { localStorage.setItem(CK, JSON.stringify({ uid: cloud.uid, email: cloud.email, shadow: cloud.shadow, first: cloud.first, on: cloud.on, at: cloud.at, rev: cloud.rev })); } catch { toast('No queda lugar para guardar en este aparato.'); } };
+const keep = () => { try { localStorage.setItem(CK, JSON.stringify({ code: cloud.code, shadow: cloud.shadow, first: cloud.first, on: cloud.on, at: cloud.at, rev: cloud.rev })); } catch { toast('No queda lugar para guardar en este aparato.'); } };
 
 /* ---------- Huellas y documentos ---------- */
 const canon = v => Array.isArray(v) ? '[' + v.map(canon).join() + ']' : v && typeof v === 'object' ? '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + canon(v[k])).join() + '}' : JSON.stringify(v) ?? 'null';
@@ -75,11 +80,11 @@ function push() {
   }
   status();
 }
-const ref = path => cloud.sdk.doc(cloud.fs, 'users', cloud.uid, ...path.split('/'));
+const ref = path => cloud.sdk.doc(cloud.fs, 'espacios', cloud.code, ...path.split('/'));
 
 /* ---------- Bajar ---------- */
 // No se tocan los datos mientras la persona está escribiendo, eligiendo ejercicios o jugando
-const busy = () => !!(sheet || ui.pick || ui.play || document.activeElement?.matches('input,textarea,select'));
+const busy = () => !!((sheet && sheet.mode !== 'code') || ui.pick || ui.play || document.activeElement?.matches('input,textarea,select'));
 function pull() {
   if (busy()) { cloud.stale = true; return; } cloud.stale = false;
   if (COLS.some(c => !cloud.latest[c])) return;
@@ -144,42 +149,53 @@ setInterval(() => { if (cloud.stale && !busy()) pull(); }, 1000);
 
 /* ---------- Conexión ---------- */
 async function connect() {
-  if (cloud.sdk) return; const sdk = await import('./vendor/firebase.js'), emu = window.SDE_EMU, app = sdk.initializeApp(emu ? { ...FB, projectId: 'demo-sde' } : FB);
-  const auth = sdk.initializeAuth(app, { persistence: [sdk.indexedDBLocalPersistence, sdk.browserLocalPersistence] }), fs = sdk.initializeFirestore(app, { localCache: sdk.memoryLocalCache() });
-  if (emu) { sdk.connectAuthEmulator(auth, 'http://127.0.0.1:9099', { disableWarnings: true }); sdk.connectFirestoreEmulator(fs, '127.0.0.1', 8085); }
-  Object.assign(cloud, { sdk, auth, fs });
-  sdk.onAuthStateChanged(auth, u => u ? listen(u) : quiet());
+  if (cloud.sdk) return; const sdk = await import('./vendor/firebase.js'), emu = window.SDE_EMU; if (cloud.sdk) return;
+  const fs = sdk.initializeFirestore(sdk.initializeApp(emu ? { ...FB, projectId: 'demo-sde' } : FB), { localCache: sdk.memoryLocalCache() });
+  if (emu) sdk.connectFirestoreEmulator(fs, '127.0.0.1', 8085);
+  Object.assign(cloud, { sdk, fs });
 }
-function quiet() { cloud.stops.forEach(f => f()); cloud.stops = []; cloud.latest = {}; cloud.inflight.clear(); cloud.state = 'off'; status(); }
-function listen(u) {
-  quiet(); if (cloud.uid !== u.uid) Object.assign(cloud, { uid: u.uid, shadow: {}, first: true });
-  Object.assign(cloud, { email: u.email, on: true, state: 'wait', error: '' }); keep(); status();
-  for (const c of COLS) cloud.stops.push(cloud.sdk.onSnapshot(cloud.sdk.collection(cloud.fs, 'users', u.uid, c), { includeMetadataChanges: true }, s => {
+let retryT;
+function quiet() { clearTimeout(retryT); cloud.stops.forEach(f => f()); cloud.stops = []; cloud.latest = {}; cloud.inflight.clear(); cloud.state = 'off'; }
+// Empieza a compartir con ese código (o retoma el que ya tenía)
+async function join(code) {
+  quiet(); if (cloud.code !== code) Object.assign(cloud, { code, shadow: {}, first: true });
+  Object.assign(cloud, { on: true, state: 'wait', error: '' }); keep(); status();
+  try { await connect(); } catch { return again(); }
+  if (!cloud.on || cloud.code !== code || cloud.stops.length) return;
+  for (const c of COLS) cloud.stops.push(cloud.sdk.onSnapshot(cloud.sdk.collection(cloud.fs, 'espacios', code, c), { includeMetadataChanges: true }, s => {
     if (s.metadata.fromCache) { cloud.state = 'wait'; return status(); } // sin conexión: se espera lo del servidor
     cloud.latest[c] = s.docs.map(d => ({ path: c + '/' + d.id, data: d.data(), pending: d.metadata.hasPendingWrites })); cloud.state = 'ok'; pull();
-  }, fail));
+  }, e => { fail(e); again(); }));
 }
-function fail(e) { console.warn('nube', e?.code); cloud.state = 'error'; cloud.error = e?.code === 'permission-denied' ? 'Firebase no dio permiso. Revisá las reglas de Firestore.' : 'No se pudo sincronizar. Tus datos siguen en este aparato.'; status(); }
+const again = () => { clearTimeout(retryT); retryT = setTimeout(() => { if (cloud.on) join(cloud.code); }, 20000); };
+const why = e => e?.code === 'permission-denied' || e?.code === 'not-found' ? 'Falta crear la base o publicar las reglas en Firebase.' : 'No se pudo sincronizar. Tus datos siguen en este aparato.';
+function fail(e) { console.warn('nube', e?.code); cloud.state = 'error'; cloud.error = why(e); status(); }
 const cloudText = () => !cloud.on ? 'Sin conectar' : cloud.state === 'error' ? cloud.error : cloud.state !== 'ok' ? 'Sin conexión. Los cambios se suben cuando vuelva internet.' : cloud.inflight.size ? 'Subiendo cambios…' : 'Todo al día';
 function status() { document.querySelectorAll('[data-cloud]').forEach(e => { e.textContent = cloudText(); }); }
-const authError = c => ({ 'auth/invalid-credential': 'El mail o la contraseña no coinciden.', 'auth/wrong-password': 'El mail o la contraseña no coinciden.', 'auth/user-not-found': 'El mail o la contraseña no coinciden.', 'auth/invalid-email': 'Ese mail no es válido.', 'auth/too-many-requests': 'Demasiados intentos. Esperá unos minutos.', 'auth/network-request-failed': 'No hay conexión a internet.', 'auth/configuration-not-found': 'Falta activar Authentication en Firebase.', 'auth/operation-not-allowed': 'Falta activar “Correo electrónico/contraseña” en Firebase.' })[c] || 'No se pudo entrar. Probá de nuevo.';
+const codeMsg = t => { const e = $('#c-msg'); if (e) e.textContent = t; };
 Object.assign(actions, {
-  login() { openSheet({ mode: 'login', title: 'Compartir entre aparatos', data: { name: '' } }); connect().catch(() => {}); },
-  async forgot() {
-    const m = $('#c-mail').value.trim(); if (!m) return loginMsg('Escribí tu mail arriba y volvé a tocar.');
-    try { await connect(); await cloud.sdk.sendPasswordResetEmail(cloud.auth, m); loginMsg('Si ese mail tiene usuario, te llega un correo para cambiar la contraseña.'); } catch (e) { loginMsg(authError(e?.code)); }
+  link() { openSheet({ mode: 'link', title: 'Compartir entre aparatos', data: { name: '' } }); connect().catch(() => {}); },
+  newcode() { join(newCode()); render(); actions.code(); },
+  code() { openSheet({ mode: 'code', title: 'Tu código', data: { name: '' } }); },
+  async sendcode() {
+    const text = showCode(cloud.code);
+    try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Código copiado'); } } catch (e) { if (e?.name !== 'AbortError') toast('No se pudo copiar. Anotalo a mano.'); }
   },
-  async logout() {
-    if (!confirm('¿Dejar de compartir en este aparato? Los datos quedan guardados acá, pero no se van a actualizar.')) return;
-    cloud.on = false; quiet(); keep(); try { await connect(); await cloud.sdk.signOut(cloud.auth); } catch {} render();
+  unlink() {
+    if (!confirm('¿Dejar de compartir en este aparato? Los datos quedan guardados acá, pero no se van a actualizar. Para volver vas a necesitar el código ' + showCode(cloud.code) + '.')) return;
+    cloud.on = false; quiet(); keep(); render();
   }
 });
-const loginMsg = t => { const e = $('#c-msg'); if (e) e.textContent = t; };
 document.addEventListener('submit', async e => {
-  if (e.target.dataset.form !== 'login') return; const b = e.target.querySelector('.go'); b.disabled = true; loginMsg('Conectando…');
-  try { await connect(); await cloud.sdk.signInWithEmailAndPassword(cloud.auth, $('#c-mail').value.trim(), $('#c-pass').value); if (sheet?.mode === 'login') closeSheet(); render(); toast('Conectado. Juntando los datos…'); }
-  catch (x) { loginMsg(authError(x?.code)); b.disabled = false; }
+  if (e.target.dataset.form !== 'link') return; const code = okCode($('#c-code').value), b = e.target.querySelector('.go');
+  if (!code) return codeMsg('El código tiene 12 letras y números. Revisalo.');
+  b.disabled = true; codeMsg('Buscando…');
+  try {
+    await connect(); const d = await cloud.sdk.getDocFromServer(cloud.sdk.doc(cloud.fs, 'espacios', code, 'meta', 'lib')); if (sheet?.mode !== 'link') return;
+    if (!d.exists()) { b.disabled = false; return codeMsg('No encontré ese código. Revisalo, o esperá a que el otro aparato diga “Todo al día”.'); }
+    closeSheet(); join(code); render(); toast('Conectado. Juntando los datos…');
+  } catch (x) { b.disabled = false; codeMsg(x?.code === 'permission-denied' || x?.code === 'not-found' ? why(x) : 'No hay conexión. Probá de nuevo.'); }
 });
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') { clearTimeout(pushT); push(); } });
-if (cloud.on) connect().catch(() => { cloud.state = 'wait'; status(); });
-window.addEventListener('online', () => { if (cloud.on && !cloud.sdk) connect().catch(() => {}); });
+const resume = () => { if (cloud.on && !cloud.stops.length) join(cloud.code); };
+resume(); window.addEventListener('online', resume);
