@@ -120,6 +120,7 @@ dialog::backdrop{background:#000b}dialog h2{margin:0 0 4px}
 .mh .num{white-space:nowrap}
 .own{padding-bottom:4px}.own label{margin-top:12px}.own #newex{background:#0e131d}.three input::placeholder{font-size:15px;font-weight:500}
 /* Juegos */
+.grid>.gcard{margin-bottom:0}.grid>.gcard+.gcard{margin-top:10px}
 .gcard{display:flex;align-items:center;gap:14px;width:100%;min-height:78px;text-align:left;background:var(--card);border:1px solid #262d3b;border-radius:14px;overflow:hidden;margin-bottom:10px;padding-right:12px}
 .gcard .tile{align-self:stretch;width:76px;display:grid;place-items:center;flex:none;background:#c2500a}.gcard.field .tile{background:#1757c0}
 .gcard b{display:block;font-size:20px;font-weight:600}.how{font-size:20px;line-height:1.35}.lab{font-size:15px;font-weight:600;margin:16px 0 6px}
@@ -141,3 +142,14 @@ dialog::backdrop{background:#000b}dialog h2{margin:0 0 4px}
 .res{width:100%;max-width:560px}.res h1{font-size:44px}.res p{font-size:20px}.two-n{display:flex;gap:16px;margin:24px 0}.two-n>div{flex:1;background:var(--card);border-radius:16px;padding:16px 8px;color:var(--soft)}.two-n .num{display:block;font-size:min(9vw,46px);color:#fff}
 /* iPad vertical */
 @media(min-width:700px) and (max-width:899px){#app{max-width:800px;padding-left:28px;padding-right:28px}.games .grid,.hist .grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}.grid>.gcard,.grid>.hc{margin:0}.dock .btn{max-width:744px}.game .cols,.conf>*:not(nav){max-width:620px;margin-left:auto;margin-right:auto}}
+/* Perfiles y evolución */
+.names{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:8px}.names button{min-height:50px;padding:0 16px;border-radius:25px;background:var(--card);border:1px solid #333c4e;font-weight:600;display:flex;align-items:center;gap:8px;max-width:100%;overflow-wrap:anywhere;text-align:left}
+.names [aria-pressed=true]{background:#e8eaf2;color:#080c14}.names .new{background:none;border-style:dashed;border-color:#5b6780}
+.evo{--c1:#ffa764;--c2:#e85a08;--c3:#93360a}.evo .ex .ib{margin:-6px -10px -6px 0;color:var(--soft)}
+.tri{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;padding-top:12px}.tri>div{background:var(--card);border-radius:12px;padding:10px 6px;text-align:center}.tri span{display:block;font-size:14px;color:var(--soft)}.tri b{display:block;font-size:20px;line-height:1.25}
+.charts{display:grid;gap:14px;margin-top:16px}.chart{margin:0}.chart figcaption{font-size:15px;font-weight:600;margin-bottom:4px}.cw{position:relative;max-width:560px}
+.chart svg{display:block;width:100%;touch-action:pan-y;cursor:crosshair}.chart text{font:500 12px Barlow,sans-serif;fill:var(--soft)}.chart .end{fill:#fff;font-weight:700;font-size:13px}
+.chart .gr{stroke:#2c3342}.chart polyline{fill:none;stroke:#e8650c;stroke-width:2;stroke-linejoin:round;stroke-linecap:round}.chart circle{fill:#e8650c;stroke:var(--card2);stroke-width:2}
+.chart .cross{stroke:#7d88a0;visibility:hidden}.chart .sel{visibility:hidden;fill:#fff}.chart.on .cross,.chart.on .sel{visibility:visible}
+.tip{position:absolute;transform:translate(-50%,calc(-100% - 14px));background:#f3f4fa;color:#080c14;font-size:14px;font-weight:600;padding:5px 10px;border-radius:8px;white-space:nowrap;pointer-events:none;visibility:hidden}.chart.on .tip{visibility:visible}
+@media(min-width:700px){.grid>.gcard+.gcard{margin-top:0}.charts{grid-template-columns:1fr 1fr}.player .mh .ch{margin-right:18px}}

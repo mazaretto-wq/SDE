@@ -26,27 +26,70 @@ const setCfg = (id, o) => { db.games.set[id] = { ...cfg(id), ...o }; save(); };
 const secs = (ms, d = 2) => (ms / 1000).toFixed(d).replace('.', ',') + ' s';
 const scoreText = (g, x) => g === 'buscar' ? secs(x.ms, 1) : `${x.ok} de ${x.n}${x.ms ? ', ' + secs(x.ms) : ''}`;
 const better = g => (a, b) => (g === 'buscar' ? 0 : b.ok - a.ok) || a.ms - b.ms;
+const playerOf = id => db.games.players.find(p => p.id === id);
+const scoresOf = (pid, g, lvl) => db.games.scores.filter(x => x.pid === pid && x.g === g && x.lvl === lvl).sort((a, b) => a.at - b.at);
 function ranking(g, lvl) {
   const best = new Map(), cmp = better(g);
-  for (const x of db.games.scores) if (x.g === g && x.lvl === lvl) { const k = x.p.toLowerCase(), b = best.get(k); if (!b || cmp(x, b) < 0) best.set(k, x); }
+  for (const x of db.games.scores) if (x.g === g && x.lvl === lvl) { const b = best.get(x.pid); if (!b || cmp(x, b) < 0) best.set(x.pid, x); }
   return [...best.values()].sort(cmp);
+}
+const dm = t => new Date(t).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' });
+
+/* ---------- Evolución ----------
+   Un gráfico por medida (aciertos y tiempo nunca comparten eje). Un punto por partida, en orden. */
+function lineChart(title, list, val, fmt, lo, hi) {
+  const W = 340, H = 170, L = 44, R = 50, T = 14, B = 26, v = list.map(val);
+  if (lo === undefined) { lo = Math.min(...v); hi = Math.max(...v); const pad = (hi - lo || hi || 1) * .15; lo = Math.max(0, lo - pad); hi += pad; }
+  const x = i => L + (W - L - R) * i / (list.length - 1), y = n => T + (H - T - B) * (1 - (n - lo) / (hi - lo)), pts = list.map((s, i) => [+x(i).toFixed(1), +y(v[i]).toFixed(1), `${dm(s.at)}, ${hour(s.at)}: ${fmt(v[i])}`]), last = pts.at(-1);
+  const grid = [lo, (lo + hi) / 2, hi].map(n => `<line x1="${L}" x2="${W - R}" y1="${y(n)}" y2="${y(n)}" class="gr"/><text x="${L - 6}" y="${y(n) + 4}" text-anchor="end">${fmt(n)}</text>`).join('');
+  return `<figure class="chart"><figcaption>${title}</figcaption><div class="cw"><svg viewBox="0 0 ${W} ${H}" data-pts="${esc(JSON.stringify(pts))}" role="img" aria-label="${title}: de ${fmt(v[0])} a ${fmt(v.at(-1))} en ${list.length} partidas">${grid}
+    <text x="${L}" y="${H - 6}">${dm(list[0].at)}</text>${dm(list[0].at) !== dm(list.at(-1).at) ? `<text x="${W - R}" y="${H - 6}" text-anchor="end">${dm(list.at(-1).at)}</text>` : ''}
+    <line class="cross" y1="${T}" y2="${H - B}"/><polyline points="${pts.map(p => p[0] + ',' + p[1]).join(' ')}"/>${list.length <= 20 ? pts.map(p => `<circle cx="${p[0]}" cy="${p[1]}" r="4"/>`).join('') : `<circle cx="${last[0]}" cy="${last[1]}" r="4"/>`}
+    <circle class="sel" r="6"/><text class="end" x="${last[0] + 9}" y="${last[1] + 4}">${fmt(v.at(-1))}</text></svg><div class="tip"></div></div></figure>`;
+}
+function chartPoint(e) {
+  const s = e.target.closest?.('.chart svg'); document.querySelectorAll('.chart.on').forEach(c => { if (!s || !c.contains(s)) c.classList.remove('on'); }); if (!s) return;
+  const b = s.getBoundingClientRect(), k = b.width / 340, px = (e.clientX - b.left) / k, p = JSON.parse(s.dataset.pts).reduce((a, q) => Math.abs(q[0] - px) < Math.abs(a[0] - px) ? q : a), f = s.closest('.chart'), t = f.querySelector('.tip');
+  f.classList.add('on'); const c = s.querySelector('.cross'), d = s.querySelector('.sel'); c.setAttribute('x1', p[0]); c.setAttribute('x2', p[0]); d.setAttribute('cx', p[0]); d.setAttribute('cy', p[1]);
+  t.textContent = p[2]; t.style.left = Math.min(b.width - t.offsetWidth / 2, Math.max(t.offsetWidth / 2, p[0] * k)) + 'px'; t.style.top = p[1] * k + 'px';
+}
+document.addEventListener('pointermove', chartPoint); document.addEventListener('pointerdown', chartPoint);
+function evolution(id, list) {
+  const buscar = id === 'buscar', best = [...list].sort(better(id))[0], cell = (t, x) => `<div><span>${t}</span><b class="num">${buscar ? secs(x.ms, 1) : `${x.ok} de ${x.n}`}</b>${!buscar && x.ms ? `<b class="num">${secs(x.ms)}</b>` : ''}</div>`;
+  const timed = list.filter(x => x.ms), all = ui.allOf === id + list[0].lvl, rows = [...list].reverse().slice(0, all ? undefined : 8);
+  return `<div class="tri">${cell('Primera', list[0])}${cell('Última', list.at(-1))}${cell('Mejor', best)}</div>
+    ${list.length > 1 ? `<div class="charts">${buscar ? '' : lineChart('Aciertos', list, x => x.ok, n => String(Math.round(n)), 0, list.at(-1).n)}${timed.length > 1 ? lineChart(buscar ? 'Tiempo total (menos es mejor)' : 'Tiempo de respuesta (menos es mejor)', timed, x => x.ms, n => secs(n, buscar ? 1 : 2)) : ''}</div>` : '<p class="soft" style="margin-top:12px">Cuando juegue otra vez vas a ver acá el gráfico de su evolución.</p>'}
+    <div class="lab">Todos los registros</div>${rows.map(x => `<div class="ex"><span>${dm(x.at)}<small>${hour(x.at)}</small></span><span class="t num" style="margin-left:auto;color:#fff">${scoreText(id, x)}</span><button class="ib" data-a="rmscore" data-id="${esc(x.id)}" aria-label="Borrar registro del ${dm(x.at)}, ${hour(x.at)}">${icon('trash')}</button></div>`).join('')}
+    ${rows.length < list.length ? `<button class="btn" data-a="allscores" data-v="${id + list[0].lvl}">Ver los ${list.length} registros</button>` : ''}`;
 }
 const pickSeg = (label, key, list, cur) => `<div class="lab">${label}</div><div class="seg" role="group" aria-label="${label}">${list.map((t, i) => `<button data-a="gset" data-k="${key}" data-v="${i}" aria-pressed="${i === cur}">${t}</button>`).join('')}</div>`;
 
 Object.assign(screens, {
   games() {
     const list = kind => `<div class="grid">${Object.entries(GAMES).filter(([, g]) => g.kind === kind).map(([k, g]) => `<button class="gcard ${kind}" data-a="game" data-v="${k}"><span class="tile">${icon(g.icon)}</span><span><b>${g.name}</b><span class="soft">${g.skill}</span></span></button>`).join('')}</div>`;
-    return `<h1>Juegos</h1><h2>Para tocar la pantalla</h2><p class="soft">De a un jugador. Mide aciertos y tiempo de respuesta.</p>${list('touch')}
+    const pl = [...db.games.players].sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    return `<h1>Juegos</h1><h2>Jugadores</h2><p class="soft">${pl.length ? 'Tocá un nombre para ver su evolución.' : 'Creá un perfil por jugador para guardar sus resultados y ver cómo evoluciona.'}</p>
+      <div class="names">${pl.map(p => `<button data-a="player" data-id="${esc(p.id)}">${esc(p.name)}<span class="soft num">${db.games.scores.filter(x => x.pid === p.id).length}</span></button>`).join('')}<button class="new" data-a="newplayer">${icon('plus')}Nuevo jugador</button></div>
+      <h2>Para tocar la pantalla</h2><p class="soft">De a un jugador. Mide aciertos y tiempo de respuesta.</p>${list('touch')}
       <h2>Para moverse en la cancha</h2><p class="soft">Apoyá el iPad donde todos lo vean. El grupo responde corriendo.</p>${list('field')}${nav()}`;
   },
+  player() {
+    const p = playerOf(ui.id), mine = db.games.scores.filter(x => x.pid === p.id).sort((a, b) => a.at - b.at), days = new Set(mine.map(x => ymd(new Date(x.at)))).size;
+    const groups = []; for (const id of Object.keys(GAMES)) for (let l = 0; l < 3; l++) { const list = scoresOf(p.id, id, l); if (list.length) groups.push([id, l, list]); }
+    const lastKey = mine.length ? mine.at(-1).g + mine.at(-1).lvl : '', open = ui.openEvo ?? lastKey;
+    return `<div class="bar"><button class="link" data-a="tab" data-v="games">${icon('left')}Juegos</button><button class="link danger" data-a="rmplayer">Eliminar</button></div>
+    <label for="pl-name">Jugador</label><input id="pl-name" value="${esc(p.name)}" maxlength="40" autocomplete="off">
+    <p class="soft" style="margin-top:12px">${mine.length ? `${mine.length} ${mine.length === 1 ? 'partida' : 'partidas'} en ${days} ${days === 1 ? 'día' : 'días'}. Última: ${dm(mine.at(-1).at)}.` : 'Todavía no jugó. Elegí un juego y después su nombre.'}</p>
+    ${groups.map(([id, l, list]) => { const k = id + l, on = open === k; return `<section class="mod evo"><button class="mh" data-a="evo" data-v="${on ? '' : k}" aria-expanded="${on}"><span class="tile">${icon(GAMES[id].icon)}</span><span class="tx"><b>${GAMES[id].name}</b><span class="soft">Nivel ${LEVELS[l].toLowerCase()}, ${list.length} ${list.length === 1 ? 'vez' : 'veces'}</span></span><span class="ch">${icon('down')}</span></button>${on ? `<div class="mb">${evolution(id, list)}</div>` : ''}</section>`; }).join('')}${nav()}`;
+  },
   game() {
-    const id = ui.id, g = GAMES[id], c = cfg(id), touch = g.kind === 'touch', names = [...new Set(db.games.scores.map(x => x.p).reverse())].slice(0, 30), top = touch ? ranking(id, c.lvl) : [];
+    const id = ui.id, g = GAMES[id], c = cfg(id), touch = g.kind === 'touch', pl = [...db.games.players].sort((a, b) => a.name.localeCompare(b.name, 'es')), top = touch ? ranking(id, c.lvl) : [];
     return `<div class="bar"><button class="link" data-a="tab" data-v="games">${icon('left')}Juegos</button></div>
     <div class="cols"><div><h1>${g.name}</h1><p class="how">${Array.isArray(g.how) ? g.how[c.lvl] : g.how}</p>
-      ${touch ? `${pickSeg('Nivel', 'lvl', LEVELS, c.lvl)}<label for="g-name">Jugador</label><input id="g-name" value="${esc(db.games.player)}" placeholder="Nombre, para guardar el resultado" autocomplete="off" list="g-names"><datalist id="g-names">${names.map(n => `<option value="${esc(n)}">`).join('')}</datalist>`
+      ${touch ? `${pickSeg('Nivel', 'lvl', LEVELS, c.lvl)}<div class="lab">¿Quién juega?</div><div class="names">${pl.map(p => `<button data-a="who" data-id="${esc(p.id)}" aria-pressed="${p.id === db.games.player}">${esc(p.name)}</button>`).join('')}<button class="new" data-a="newplayer">${icon('plus')}Nuevo jugador</button></div>${playerOf(db.games.player) ? '' : '<p class="soft">Sin elegir un jugador se puede jugar, pero no se guarda.</p>'}`
       : `${pickSeg('Velocidad', 'speed', SPEEDS.map(x => x[0]), c.speed)}${pickSeg('Duración', 'min', MINUTES.map(m => m + ' min'), MINUTES.indexOf(c.min))}${g.voice ? `<label class="check"><input type="checkbox" id="g-voice" ${c.voice ? 'checked' : ''}>Decirlo también en voz alta</label>` : ''}`}
       <button class="btn go" style="margin-top:20px" data-a="play">${icon('play')}${touch ? 'Jugar' : 'Empezar'}</button></div>
-      <div class="two">${touch ? `<h2>Mejores resultados, nivel ${LEVELS[c.lvl].toLowerCase()}</h2>${top.length ? `<div class="box">${top.map((x, i) => `<div class="ex"><span>${i + 1}. ${esc(x.p)}</span><span class="t num">${scoreText(id, x)}</span></div>`).join('')}</div><button class="link danger" data-a="gclear">Borrar estos resultados</button>` : '<p class="soft">Todavía no hay resultados guardados en este nivel.</p>'}` : ''}</div></div>${nav()}`;
+      <div class="two">${touch ? `<h2>Mejores resultados, nivel ${LEVELS[c.lvl].toLowerCase()}</h2>${top.length ? `<div class="box">${top.map((x, i) => `<button class="ex" data-a="player" data-id="${esc(x.pid)}"><span>${i + 1}. ${esc(playerOf(x.pid)?.name)}</span><span class="t num">${scoreText(id, x)}</span></button>`).join('')}</div>` : '<p class="soft">Todavía no hay resultados guardados en este nivel.</p>'}` : ''}</div></div>${nav()}`;
   }
 });
 
@@ -155,12 +198,12 @@ function field(p, make) {
 }
 function result(p, n) {
   p.tap = null; prog('');
-  const ms = Math.round(p.ms ?? (p.times.length ? p.times.reduce((a, b) => a + b, 0) / p.times.length : 0)), x = { id: uid(), g: p.id, lvl: p.c.lvl, p: db.games.player, ok: p.ok, n, ms, date: ymd() };
-  const old = ranking(p.id, p.c.lvl).find(y => y.p.toLowerCase() === x.p.toLowerCase());
-  if (x.p) { db.games.scores.push(x); save(); }
-  const rec = x.p && old && better(p.id)(x, old) < 0;
-  stage(`<div class="res"><h1>${esc(x.p) || 'Resultado'}</h1><div class="two-n">${p.id === 'buscar' ? `<div><span class="num">${secs(ms, 1)}</span>Tiempo</div><div><span class="num">${p.bad}</span>Errores</div>` : `<div><span class="num">${p.ok} de ${n}</span>Aciertos</div><div><span class="num">${ms ? secs(ms) : '-'}</span>Tiempo de respuesta</div>`}</div>
-    <p>${rec ? '¡Tu mejor resultado!' : x.p ? (old ? 'Tu mejor: ' + scoreText(p.id, old) : 'Resultado guardado') : 'Sin nombre, no se guardó.'}</p><button class="btn go" data-a="play">Jugar otra vez</button><button class="btn" data-a="gquit">Cambiar jugador o ver resultados</button></div>`);
+  const ms = Math.round(p.ms ?? (p.times.length ? p.times.reduce((a, b) => a + b, 0) / p.times.length : 0)), x = { id: uid(), g: p.id, lvl: p.c.lvl, pid: playerOf(db.games.player)?.id || '', ok: p.ok, n, ms, at: Date.now() }, who = playerOf(x.pid);
+  const old = ranking(p.id, p.c.lvl).find(y => y.pid === x.pid);
+  if (who) { db.games.scores.push(x); save(); }
+  const rec = who && old && better(p.id)(x, old) < 0;
+  stage(`<div class="res"><h1>${who ? esc(who.name) : 'Resultado'}</h1><div class="two-n">${p.id === 'buscar' ? `<div><span class="num">${secs(ms, 1)}</span>Tiempo</div><div><span class="num">${p.bad}</span>Errores</div>` : `<div><span class="num">${p.ok} de ${n}</span>Aciertos</div><div><span class="num">${ms ? secs(ms) : '-'}</span>Tiempo de respuesta</div>`}</div>
+    <p>${rec ? '¡Tu mejor resultado!' : who ? (old ? 'Tu mejor: ' + scoreText(p.id, old) : 'Resultado guardado') : 'Sin jugador elegido, no se guardó.'}</p><button class="btn go" data-a="play">Jugar otra vez</button><button class="btn" data-a="gquit">Cambiar jugador</button>${who ? `<button class="btn" data-a="player" data-id="${esc(who.id)}">Ver evolución</button>` : ''}</div>`);
   // Evita que un toque de más, al terminar, apriete un botón sin querer
   const btns = document.querySelectorAll('#stage .btn'); btns.forEach(b => b.disabled = true); later(() => btns.forEach(b => b.disabled = false), 700);
 }
@@ -169,7 +212,27 @@ Object.assign(actions, {
   gset(e) { const v = +e.v; setCfg(ui.id, { [e.k]: e.k === 'min' ? MINUTES[v] : v }); render(); },
   play() { const id = ui.id; if (ui.play) stopGame(); startGame(id); },
   gquit() { stopGame(); render(); scrollTo(0, 0); },
-  gclear() { const l = cfg(ui.id).lvl; if (!confirm(`¿Borrar los resultados de ${GAMES[ui.id].name} en nivel ${LEVELS[l].toLowerCase()}?`)) return; db.games.scores = db.games.scores.filter(x => x.g !== ui.id || x.lvl !== l); save(); render(); }
+  who(e) { db.games.player = e.id === db.games.player ? '' : e.id; save(); render(); },
+  player(e) { ui.openEvo = undefined; go('player', e.id); },
+  newplayer() {
+    openSheet({ mode: 'player', title: 'Nuevo jugador', data: { name: '' }, save: d => {
+      const name = d.name.trim().slice(0, 40); if (!name) return toast('Escribí un nombre.');
+      let p = db.games.players.find(x => sameName(x.name, name)); if (p) toast('Ese jugador ya existe.'); else db.games.players.push(p = { id: uid(), name });
+      db.games.player = p.id;
+    } }); $('#d-name').focus();
+  },
+  evo(e) { ui.openEvo = e.v; render(); },
+  allscores(e) { ui.allOf = e.v; render(); },
+  rmscore(e) { if (!confirm('¿Borrar este registro?')) return; const x = db.games.scores.find(y => y.id === e.id); ui.openEvo = x.g + x.lvl; db.games.scores = db.games.scores.filter(y => y !== x); save(); render(); },
+  rmplayer() {
+    const p = playerOf(ui.id), n = db.games.scores.filter(x => x.pid === p.id).length; if (!confirm(`¿Eliminar a ${p.name} y sus ${n} registros? No se puede deshacer.`)) return;
+    db.games.players = db.games.players.filter(x => x !== p); db.games.scores = db.games.scores.filter(x => x.pid !== p.id); if (db.games.player === p.id) db.games.player = ''; save(); go('games');
+  }
 });
-document.addEventListener('input', e => { if (e.target.id === 'g-name') { db.games.player = e.target.value.trim(); save(); } });
-document.addEventListener('change', e => { if (e.target.id === 'g-voice') setCfg(ui.id, { voice: e.target.checked }); });
+document.addEventListener('change', e => {
+  const t = e.target; if (t.id === 'g-voice') setCfg(ui.id, { voice: t.checked });
+  if (t.id !== 'pl-name') return;
+  const p = playerOf(ui.id), v = t.value.trim();
+  if (!v || db.games.players.some(x => x !== p && sameName(x.name, v))) { t.value = p.name; return toast(v ? 'Ya hay un jugador con ese nombre.' : 'El nombre no puede quedar vacío.'); }
+  p.name = v; save();
+});

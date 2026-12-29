@@ -59,7 +59,25 @@ function cleanSession(s) {
 // own: la lista ya tiene solo ejercicios escritos a mano
 const cleanLib = (l, own) => Object.fromEntries(MK.map(m => [m, [...new Set((Array.isArray(l?.[m]) ? l[m] : []).map(String))].filter(x => own || !PRESET.includes(x))]));
 // Resultados de los juegos: ok = aciertos, ms = tiempo promedio (o total)
-const cleanGames = g => ({ player: String(g?.player || ''), set: g?.set && typeof g.set === 'object' ? g.set : {}, scores: (Array.isArray(g?.scores) ? g.scores : []).slice(-3000).map(x => ({ id: String(x.id || uid()), g: String(x.g), lvl: int(x.lvl, 0, 2, 1), p: String(x.p || ''), ok: int(x.ok, 0, 999, 0), n: int(x.n, 1, 999, 1), ms: int(x.ms, 0, 9999999, 0), date: String(x.date || '') })) });
+// Cada resultado queda en el perfil de un jugador (pid). Los de la versión anterior tenían solo el nombre.
+const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
+function cleanGames(g) {
+  const players = (Array.isArray(g?.players) ? g.players : []).map(x => ({ id: String(x.id || uid()), name: String(x.name || 'Jugador').trim() }));
+  const pid = x => {
+    if (players.some(y => y.id === x.pid)) return x.pid;
+    const name = String(x.p || '').trim(); if (!name) return '';
+    let y = players.find(z => sameName(z.name, name)); if (!y) players.push(y = { id: uid(), name }); return y.id;
+  };
+  const scores = (Array.isArray(g?.scores) ? g.scores : []).map(x => ({ id: String(x.id || uid()), g: String(x.g), lvl: int(x.lvl, 0, 2, 1), pid: pid(x), ok: int(x.ok, 0, 999, 0), n: int(x.n, 1, 999, 1), ms: int(x.ms, 0, 9999999, 0), at: Number(x.at) || Date.parse(x.date + 'T12:00') || Date.now() })).filter(x => x.pid);
+  const cur = players.find(y => y.id === g?.player) || players.find(y => sameName(y.name, String(g?.player || '')));
+  return { player: cur?.id || '', set: g?.set && typeof g.set === 'object' ? g.set : {}, players, scores };
+}
+// Suma los perfiles de una copia: si el jugador ya existe (mismo nombre) junta sus resultados
+function mergeGames(raw) {
+  const c = cleanGames(raw), g = db.games, ids = {}, has = new Set(g.scores.map(x => x.id));
+  for (const p of c.players) { let y = g.players.find(z => z.id === p.id) || g.players.find(z => sameName(z.name, p.name)); if (!y) g.players.push(y = p); ids[p.id] = y.id; }
+  g.scores.push(...c.scores.filter(x => !has.has(x.id)).map(x => ({ ...x, pid: ids[x.pid] }))); g.scores.sort((a, b) => a.at - b.at);
+}
 function load() {
   let d = {}; const raw = localStorage.getItem(KEY);
   try { d = JSON.parse(raw) || {}; } catch { if (raw) localStorage.setItem(KEY + '-danado', raw); }
@@ -113,7 +131,7 @@ const cur = () => { const l = planned(ui.day); return l.find(s => s.id === ui.si
 function ensure() { let s = cur(); if (!s) { s = cleanSession({ date: ui.day }); db.sessions.push(s); } ui.sid = s.id; return s; }
 const tidy = () => { db.sessions = db.sessions.filter(s => s.rec || count(s) || s.name || s.notes || s.id === ui.sid); };
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 3000); }
-const nav = () => `<nav><img class="side" src="logo.svg" alt="">${[['home', 'Inicio', 'home'], ['hist', 'Historial', 'bars'], ['games', 'Juegos', 'brain'], ['conf', 'Configuración', 'cog']].map(([k, t, i]) => `<button data-a="tab" data-v="${k}" ${ui.tab === k || (k === 'hist' && ui.tab === 'done') || (k === 'games' && ui.tab === 'game') ? 'aria-current="page"' : ''}>${icon(i)}${t}</button>`).join('')}</nav>`;
+const nav = () => `<nav><img class="side" src="logo.svg" alt="">${[['home', 'Inicio', 'home'], ['hist', 'Historial', 'bars'], ['games', 'Juegos', 'brain'], ['conf', 'Configuración', 'cog']].map(([k, t, i]) => `<button data-a="tab" data-v="${k}" ${ui.tab === k || (k === 'hist' && ui.tab === 'done') || (k === 'games' && (ui.tab === 'game' || ui.tab === 'player')) ? 'aria-current="page"' : ''}>${icon(i)}${t}</button>`).join('')}</nav>`;
 const modHead = (m, sub, right, open, act) => `<button class="mh ${m}" data-a="${act}" data-m="${m}" aria-expanded="${open}"><span class="tile">${icon(m)}</span><span class="tx"><b>${MODS[m].name}</b><span class="soft">${sub.replace(/ (k?m)$/, "&nbsp;$1")}</span></span><span class="num">${right}</span><span class="ch">${icon('down')}</span></button>`;
 const seg = u => `<div class="seg" role="group" aria-label="Unidad de tiempo"><button type="button" data-a="unit" data-v="min" aria-pressed="${u === 'min'}">Minutos</button><button type="button" data-a="unit" data-v="s" aria-pressed="${u === 's'}">Segundos</button></div>`;
 const uname = u => u === 'min' ? 'minutos' : 'segundos';
@@ -205,6 +223,7 @@ function drawSheet() {
     item: () => name + (sheet.unit ? '<div style="height:16px"></div>' + seg(sheet.unit) : '') + stepper(`Trabajo (${uname(sheet.unit)})`, 'work', shown('work')) + (sheet.rot ? stepper('Rotación (segundos)', 'rot', d.rot) : '') + stepper(`Descanso (${uname(sheet.unit)})`, 'rest', shown('rest')) + stepper('Series', 'sets', d.sets) + (sheet.own ? stepper('Distancia por serie (metros)', 'dist', d.dist) : '') + `<p class="soft" id="eq" style="margin-top:12px">${eq()}</p>${notes}${okRow}<div class="row"><button class="btn" data-a="mv" data-d="-1" ${sheet.i ? '' : 'disabled'}>Subir</button><button class="btn" data-a="mv" data-d="1" ${sheet.i < sheet.len - 1 ? '' : 'disabled'}>Bajar</button><button class="btn danger" data-a="rm">Quitar</button></div>`,
     log: () => (sheet.add ? `<label for="d-mod">Módulo</label><select id="d-mod" data-f="mod">${MK.map(m => `<option value="${m}" ${m === d.mod ? 'selected' : ''}>${MODS[m].name}</option>`).join('')}</select>` : '') + name + (MODS[d.mod].unit ? '<div style="height:16px"></div>' + seg(sheet.unit) : '') + stepper(`Duración real (${uname(sheet.unit)})`, 'real', shown('real')) + (MODS[d.mod].own ? stepper('Distancia total (metros)', 'dist', d.dist) : '') + `<p class="soft" id="eq" style="margin-top:12px">${eq()}</p>${notes}${okRow}${sheet.add ? '' : '<button class="btn danger" data-a="rm">Quitar ejercicio</button>'}`,
     note: () => notes + okRow,
+    player: () => name + okRow,
     menu: () => name + stepper('Pausa entre módulos (segundos)', 'trans', d.trans) + notes + okRow + `<button class="btn" data-a="manual" ${count(d) ? '' : 'disabled'}>Registrar sin cronómetro</button><button class="btn" data-a="another">Crear otra sesión este día</button><button class="btn danger" data-a="del">Eliminar sesión</button>`,
     live: () => '<button class="btn" data-a="restart">Reiniciar este ejercicio</button><button class="btn go" data-a="finish">Finalizar sesión</button><button class="btn danger" data-a="discard">Descartar los tiempos</button><button class="btn" data-a="cancel">Volver al cronómetro</button>'
   })[mode]();
@@ -358,10 +377,10 @@ async function importData(file) {
   try {
     const d = JSON.parse(await file.text()); if (d.app !== 'sesiones' || !Array.isArray(d.sessions)) throw 0;
     const list = d.sessions.map(cleanSession), ids = new Set(list.map(s => s.id));
-    if (!confirm(`La copia tiene ${list.length} sesiones. Se suman a las tuyas; las que ya existan se reemplazan por las de la copia. ¿Continuar?`)) return;
+    if (!confirm(`La copia tiene ${list.length} sesiones y ${d.games?.players?.length || 0} jugadores. Se suman a lo tuyo; las sesiones que ya existan se reemplazan por las de la copia. ¿Continuar?`)) return;
     db.sessions = db.sessions.filter(s => !ids.has(s.id)).concat(list);
     if (d.lib) { const l = cleanLib(d.lib, d.own); for (const m of MK) db.lib[m] = [...new Set([...db.lib[m], ...l[m]])]; }
-    if (d.games) { const g = cleanGames(d.games).scores, has = new Set(db.games.scores.map(x => x.id)); db.games.scores.push(...g.filter(x => !has.has(x.id))); }
+    if (d.games) mergeGames(d.games);
     save(); go('hist'); toast('Copia recuperada');
   } catch { toast('Ese archivo no es una copia de esta app.'); }
 }
