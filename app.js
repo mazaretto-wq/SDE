@@ -108,10 +108,10 @@ function load() {
     if (s) s.rec = { start: d.live.start, pauses: 0, log: d.live.log };
     d.live = null;
   }
-  return { v: 2, sessions: (Array.isArray(d.sessions) ? d.sessions : []).map(cleanSession), own: true, lib: cleanLib(d.lib, d.own), defs: d.defs || {}, units: d.units || {}, last: d.last || {}, teams: cleanTeams(d.teams), team: String(d.team || ''), games: cleanGames(d.games), open: d.open || {}, live: d.live || null, loud: d.loud !== false };
+  return { v: 2, rev: String(d.rev || ''), sessions: (Array.isArray(d.sessions) ? d.sessions : []).map(cleanSession), own: true, lib: cleanLib(d.lib, d.own), defs: d.defs || {}, units: d.units || {}, last: d.last || {}, teams: cleanTeams(d.teams), team: String(d.team || ''), games: cleanGames(d.games), open: d.open || {}, live: d.live || null, loud: d.loud !== false };
 }
 let db = load();
-function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('No se pudo guardar. Guardá una copia desde Configuración.'); } }
+function save() { let ok = true; try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { ok = false; toast('No se pudo guardar. Guardá una copia desde Configuración.'); } window.onSaved?.(); return ok; }
 
 const find = id => db.sessions.find(s => s.id === id);
 const count = s => MK.reduce((a, m) => a + s.mods[m].length, 0);
@@ -164,7 +164,8 @@ const screens = {
     return `<img class="logo" src="logo.svg" alt="SDE"><div class="tag">ENTRENÁ MEJOR</div><h1>¿Qué equipo entrenás hoy?</h1>
     <div class="tl">${db.teams.map(t => `<div class="tc"><button data-a="team" data-id="${esc(t.id)}"><span class="tile ${t.img || CRESTS[t.id] ? 'has' : ''}">${crest(t)}</span><span><b>${esc(t.name)}</b><span class="soft">${amount(db.sessions.filter(s => s.team === t.id && (s.rec || count(s))).length, db.games.players.filter(p => p.team === t.id).length) || 'Sin datos todavía'}</span></span></button><button class="ib" data-a="editteam" data-id="${esc(t.id)}" aria-label="Editar ${esc(t.name)}">${icon('pencil')}</button></div>`).join('')}
     <button class="btn newteam" data-a="newteam">${icon('plus')}Agregar equipo</button></div>
-    ${o.s.length || o.p.length ? `<p class="soft" style="margin-top:20px">Tenés ${amount(o.s.length, o.p.length)} sin equipo. Entrá al equipo que corresponda y te pregunto si son de ahí.</p>` : ''}`;
+    ${o.s.length || o.p.length ? `<p class="soft" style="margin-top:20px">Tenés ${amount(o.s.length, o.p.length)} sin equipo. Entrá al equipo que corresponda y te pregunto si son de ahí.</p>` : ''}
+    ${cloud.on ? '<p class="soft cs" data-cloud role="status">' + cloudText() + '</p>' : '<button class="link cs" data-a="login">Compartir con otro aparato</button>'}`;
   },
   home() {
     const s = cur(), list = planned(ui.day), done = mine().filter(x => x.date === ui.day && x.rec);
@@ -190,7 +191,8 @@ const screens = {
   },
   conf() {
     return `<h1>Configuración</h1><h2>Sonido</h2><label class="check"><input type="checkbox" data-loud ${db.loud ? 'checked' : ''}>Sonar aunque el iPhone esté en silencio</label><p class="soft">Puede cortar la música que suene en el mismo celular. Si te pasa, desactivalo.</p><button class="btn" data-a="test">Probar sonido</button>
-    <h2>Copia de seguridad</h2><p class="soft">Las sesiones están solo en este dispositivo: el celular y la compu no se sincronizan. Para pasarlas de uno a otro, guardá una copia acá y recuperala allá. Guardá una copia cada tanto, y siempre antes de borrar la app.</p><button class="btn" data-a="export">Guardar una copia</button><button class="btn" data-a="import">Recuperar una copia</button><input type="file" id="file" accept=".json,application/json" hidden>
+    <h2>Compartir entre aparatos</h2>${cloud.on ? `<p>Conectado como ${esc(cloud.email)}</p><p class="soft" data-cloud role="status">${cloudText()}</p><button class="btn" data-a="logout">Dejar de compartir en este aparato</button>` : '<p class="soft">Entrá con tu usuario en el celular y en el iPad para ver los mismos equipos, sesiones y jugadores.</p><button class="btn go" data-a="login">Conectar</button>'}
+    <h2>Copia de seguridad</h2><p class="soft">Guardá una copia cada tanto en Archivos o en tu mail, y siempre antes de borrar la app.</p><button class="btn" data-a="export">Guardar una copia</button><button class="btn" data-a="import">Recuperar una copia</button><input type="file" id="file" accept=".json,application/json" hidden>
     <h2>Agregar al inicio</h2><p>En Safari tocá Compartir y después “Agregar a inicio”. La app instalada guarda los datos aparte de Safari.</p>${nav()}`;
   },
   done() {
@@ -241,7 +243,7 @@ const go = (tab, id) => { if (ui.play) stopGame(); ui.tab = tab; ui.id = id; ui.
 let sheet = null;
 function openSheet(s) { sheet = s; drawSheet(); if (!$('#sheet').open) $('#sheet').showModal(); }
 const closeSheet = () => $('#sheet').close();
-$('#sheet').addEventListener('close', () => { sheet = null; $('#sheet').innerHTML = ''; });
+$('#sheet').addEventListener('close', () => { if ($('#sheet').open) return; sheet = null; $('#sheet').innerHTML = ''; });
 const eq = () => { const d = sheet.data, t = sheet.mode === 'log' ? d.real : sum(steps([d], 1)); return `${t} s = ${clock(t)} min`; };
 const okRow = '<div class="row" style="margin-top:10px"><button class="btn" data-a="cancel">Cancelar</button><button class="btn go" data-a="ok">Guardar</button></div>';
 function drawSheet() {
@@ -253,6 +255,7 @@ function drawSheet() {
     note: () => notes + okRow,
     player: () => name + okRow,
     team: () => name + `<div class="cr"><span class="tile ${d.img || CRESTS[d.id] ? 'has' : ''}">${crest(d)}</span><button class="btn" data-a="pickcrest">${d.img || CRESTS[d.id] ? 'Cambiar escudo' : 'Elegir escudo'}</button><input type="file" id="crest-file" accept="image/*" hidden></div>` + okRow + (sheet.id ? '<button class="btn danger" data-a="rmteam">Eliminar equipo</button>' : ''),
+    login: () => `<p class="soft" style="margin-top:8px">Usá el mismo mail y contraseña en todos tus aparatos. Lo que ya cargaste en cada uno se junta.</p><form data-form="login"><label for="c-mail">Mail</label><input id="c-mail" type="email" autocomplete="username" autocapitalize="off" required><label for="c-pass">Contraseña</label><input id="c-pass" type="password" autocomplete="current-password" required><p id="c-msg" role="status" style="min-height:24px;margin:12px 0 0"></p><button class="btn go">Entrar</button></form><button class="btn" data-a="forgot">Olvidé mi contraseña</button><button class="btn" data-a="cancel">Cancelar</button>`,
     claim: () => `<p style="margin-top:12px">Tenés ${amount(orphans().s.length, orphans().p.length)} sin equipo. ¿Son de ${esc(team().name)}?</p><button class="btn go" data-a="claim">Sí, son de este equipo</button><button class="btn" data-a="cancel">No, son de otro</button>`,
     menu: () => name + stepper('Pausa entre módulos (segundos)', 'trans', d.trans) + notes + okRow + `<button class="btn" data-a="manual" ${count(d) ? '' : 'disabled'}>Registrar sin cronómetro</button><button class="btn" data-a="another">Crear otra sesión este día</button><button class="btn danger" data-a="del">Eliminar sesión</button>`,
     live: () => '<button class="btn" data-a="restart">Reiniciar este ejercicio</button><button class="btn go" data-a="finish">Finalizar sesión</button><button class="btn danger" data-a="discard">Descartar los tiempos</button><button class="btn" data-a="cancel">Volver al cronómetro</button>'
@@ -543,7 +546,7 @@ const actions = {
   share: () => shareSummary(find(ui.id)), test: () => sound('end'), export: exportData, import: () => $('#file').click()
 };
 document.addEventListener('click', e => { audio(); const b = e.target.closest('[data-a]'); if (b && !b.disabled) actions[b.dataset.a](b.dataset); });
-document.addEventListener('submit', e => { e.preventDefault(); if (!pending()) return; addTyped(pending()); save(); render(); $('#newex').focus({ preventScroll: true }); });
+document.addEventListener('submit', e => { e.preventDefault(); if (e.target.dataset.form !== 'lib' || !pending()) return; addTyped(pending()); save(); render(); $('#newex').focus({ preventScroll: true }); });
 document.addEventListener('input', e => {
   const d = e.target.dataset;
   if (e.target.id === 'newex') typed();
@@ -560,7 +563,7 @@ document.addEventListener('change', e => {
 });
 
 if (db.live) { ui.tab = 'home'; db.team = find(db.live.id)?.team || db.team; }
-save(); render(); tick(); wake();
+window.addEventListener('DOMContentLoaded', () => { save(); render(); tick(); wake(); });
 navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const had = navigator.serviceWorker.controller;

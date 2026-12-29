@@ -167,3 +167,4 @@ dialog::backdrop{background:#000b}dialog h2{margin:0 0 4px}
 .crest{display:block;width:60px;height:60px;object-fit:contain}.tc .tile.has,.cr .tile.has{background:#eef0f6}
 .team .crest{width:26px;height:26px;flex:none}
 .cr{display:flex;align-items:center;gap:14px;margin-top:16px}.cr .tile{width:80px;height:80px;border-radius:14px;background:#c2500a;display:grid;place-items:center;flex:none}.cr .btn{margin:0;flex:1}
+.cs{display:block;text-align:center;margin:22px auto 0}
