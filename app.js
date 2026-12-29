@@ -53,7 +53,7 @@ function cleanSession(s) {
   if (Array.isArray(s.blocks) && !s.mods) s = migrate(s);
   const mods = {}, laps = {};
   for (const m of MK) { mods[m] = (Array.isArray(s.mods?.[m]) ? s.mods[m] : []).map(cleanItem); laps[m] = int(s.laps?.[m], 1, 20, 1); }
-  return { id: String(s.id || uid()), date: /^\d{4}-\d\d-\d\d$/.test(s.date) ? s.date : ymd(), name: String(s.name || ''), trans: int(s.trans, 0, 1800, 60), notes: String(s.notes || ''), mods, laps,
+  return { id: String(s.id || uid()), team: String(s.team || ''), date: /^\d{4}-\d\d-\d\d$/.test(s.date) ? s.date : ymd(), name: String(s.name || ''), trans: int(s.trans, 0, 1800, 60), notes: String(s.notes || ''), mods, laps,
     rec: s.rec ? { start: Number(s.rec.start) || null, pauses: int(s.rec.pauses, 0, 86400, 0), log: (Array.isArray(s.rec.log) ? s.rec.log : []).map(cleanLog) } : null };
 }
 // own: la lista ya tiene solo ejercicios escritos a mano
@@ -62,21 +62,37 @@ const cleanLib = (l, own) => Object.fromEntries(MK.map(m => [m, [...new Set((Arr
 // Cada resultado queda en el perfil de un jugador (pid). Los de la versión anterior tenían solo el nombre.
 const sameName = (a, b) => a.trim().toLowerCase() === b.trim().toLowerCase();
 function cleanGames(g) {
-  const players = (Array.isArray(g?.players) ? g.players : []).map(x => ({ id: String(x.id || uid()), name: String(x.name || 'Jugador').trim() }));
+  const players = (Array.isArray(g?.players) ? g.players : []).map(x => ({ id: String(x.id || uid()), team: String(x.team || ''), name: String(x.name || 'Jugador').trim() }));
   const pid = x => {
     if (players.some(y => y.id === x.pid)) return x.pid;
     const name = String(x.p || '').trim(); if (!name) return '';
-    let y = players.find(z => sameName(z.name, name)); if (!y) players.push(y = { id: uid(), name }); return y.id;
+    let y = players.find(z => sameName(z.name, name)); if (!y) players.push(y = { id: uid(), team: '', name }); return y.id;
   };
   const scores = (Array.isArray(g?.scores) ? g.scores : []).map(x => ({ id: String(x.id || uid()), g: String(x.g), lvl: int(x.lvl, 0, 2, 1), pid: pid(x), ok: int(x.ok, 0, 999, 0), n: int(x.n, 1, 999, 1), ms: int(x.ms, 0, 9999999, 0), at: Number(x.at) || Date.parse(x.date + 'T12:00') || Date.now() })).filter(x => x.pid);
   const cur = players.find(y => y.id === g?.player) || players.find(y => sameName(y.name, String(g?.player || '')));
   return { player: cur?.id || '', set: g?.set && typeof g.set === 'object' ? g.set : {}, players, scores };
 }
-// Suma los perfiles de una copia: si el jugador ya existe (mismo nombre) junta sus resultados
-function mergeGames(raw) {
-  const c = cleanGames(raw), g = db.games, ids = {}, has = new Set(g.scores.map(x => x.id));
-  for (const p of c.players) { let y = g.players.find(z => z.id === p.id) || g.players.find(z => sameName(z.name, p.name)); if (!y) g.players.push(y = p); ids[p.id] = y.id; }
-  g.scores.push(...c.scores.filter(x => !has.has(x.id)).map(x => ({ ...x, pid: ids[x.pid] }))); g.scores.sort((a, b) => a.at - b.at);
+/* ---------- Equipos ----------
+   Cada sesión y cada jugador pertenece a un equipo. Los ejercicios escritos se comparten entre equipos.
+   Lo cargado antes de que hubiera equipos queda con team vacío hasta que se elige de cuál es. */
+const TEAMS = [{ id: 't-seleccion-hsm', name: 'Selección - HSM' }, { id: 't-girona', name: 'Girona' }];
+const cleanTeams = l => (Array.isArray(l) ? l : TEAMS).map(t => ({ id: String(t.id || uid()), name: String(t.name || 'Equipo').trim() }));
+const team = () => db.teams.find(t => t.id === db.team);
+const mine = () => db.sessions.filter(s => s.team === db.team);
+const squad = () => db.games.players.filter(p => p.team === db.team);
+const orphans = () => { const has = x => !db.teams.some(t => t.id === x.team); return { s: db.sessions.filter(x => has(x) && (x.rec || count(x))), p: db.games.players.filter(has) }; };
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+const amount = (s, p) => [s && plural(s, 'sesión', 'sesiones'), p && plural(p, 'jugador', 'jugadores')].filter(Boolean).join(' y ');
+// Suma jugadores a la lista; si ya hay uno con el mismo nombre en el equipo, junta sus resultados
+function addPlayers(list, scores) {
+  const g = db.games, ids = {}, has = new Set(g.scores.map(x => x.id));
+  for (const p of list) { let y = g.players.find(z => z.id === p.id) || g.players.find(z => z.team === p.team && sameName(z.name, p.name)); if (!y) g.players.push(y = p); ids[p.id] = y.id; }
+  g.scores.push(...scores.filter(x => !has.has(x.id)).map(x => ({ ...x, pid: ids[x.pid] }))); g.scores.sort((a, b) => a.at - b.at);
+}
+function claim() {
+  const { s, p } = orphans(), g = db.games, own = new Set(p.map(x => x.id)), sc = g.scores.filter(x => own.has(x.pid));
+  s.forEach(x => x.team = db.team); g.players = g.players.filter(x => !own.has(x.id)); g.scores = g.scores.filter(x => !own.has(x.pid));
+  addPlayers(p.map(x => ({ ...x, team: db.team })), sc);
 }
 function load() {
   let d = {}; const raw = localStorage.getItem(KEY);
@@ -88,7 +104,7 @@ function load() {
     if (s) s.rec = { start: d.live.start, pauses: 0, log: d.live.log };
     d.live = null;
   }
-  return { v: 2, sessions: (Array.isArray(d.sessions) ? d.sessions : []).map(cleanSession), own: true, lib: cleanLib(d.lib, d.own), defs: d.defs || {}, units: d.units || {}, last: d.last || {}, games: cleanGames(d.games), open: d.open || {}, live: d.live || null, loud: d.loud !== false };
+  return { v: 2, sessions: (Array.isArray(d.sessions) ? d.sessions : []).map(cleanSession), own: true, lib: cleanLib(d.lib, d.own), defs: d.defs || {}, units: d.units || {}, last: d.last || {}, teams: cleanTeams(d.teams), team: String(d.team || ''), games: cleanGames(d.games), open: d.open || {}, live: d.live || null, loud: d.loud !== false };
 }
 let db = load();
 function save() { try { localStorage.setItem(KEY, JSON.stringify(db)); } catch { toast('No se pudo guardar. Guardá una copia desde Configuración.'); } }
@@ -125,13 +141,13 @@ const exs = n => n + (n === 1 ? ' ejercicio' : ' ejercicios');
 const strip = log => `<div class="strip" aria-hidden="true">${log.map(l => `<i class="${l.mod}" style="flex:${Math.max(1, l.real)}"></i>`).join('')}</div>`;
 
 /* ---------- Pantallas ---------- */
-const ui = { tab: 'home', day: ymd(), sid: null, id: null, pick: null };
-const planned = d => db.sessions.filter(s => s.date === d && !s.rec);
+const ui = { tab: 'teams', day: ymd(), sid: null, id: null, pick: null };
+const planned = d => mine().filter(s => s.date === d && !s.rec);
 const cur = () => { const l = planned(ui.day); return l.find(s => s.id === ui.sid) || l[0] || null; };
-function ensure() { let s = cur(); if (!s) { s = cleanSession({ date: ui.day }); db.sessions.push(s); } ui.sid = s.id; return s; }
+function ensure() { let s = cur(); if (!s) { s = cleanSession({ team: db.team, date: ui.day }); db.sessions.push(s); } ui.sid = s.id; return s; }
 const tidy = () => { db.sessions = db.sessions.filter(s => s.rec || count(s) || s.name || s.notes || s.id === ui.sid); };
 function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('on'); clearTimeout(toast.t); toast.t = setTimeout(() => e.classList.remove('on'), 3000); }
-const nav = () => `<nav><img class="side" src="logo.svg" alt="">${[['home', 'Inicio', 'home'], ['hist', 'Historial', 'bars'], ['games', 'Juegos', 'brain'], ['conf', 'Configuración', 'cog']].map(([k, t, i]) => `<button data-a="tab" data-v="${k}" ${ui.tab === k || (k === 'hist' && ui.tab === 'done') || (k === 'games' && (ui.tab === 'game' || ui.tab === 'player')) ? 'aria-current="page"' : ''}>${icon(i)}${t}</button>`).join('')}</nav>`;
+const nav = () => `<nav><img class="side" src="logo.svg" alt=""><button class="team side-t" data-a="tab" data-v="teams" aria-label="Cambiar de equipo">${icon('shield')}<span>${esc(team()?.name)}</span>${icon('swap')}</button>${[['home', 'Inicio', 'home'], ['hist', 'Historial', 'bars'], ['games', 'Juegos', 'brain'], ['conf', 'Configuración', 'cog']].map(([k, t, i]) => `<button data-a="tab" data-v="${k}" ${ui.tab === k || (k === 'hist' && ui.tab === 'done') || (k === 'games' && (ui.tab === 'game' || ui.tab === 'player')) ? 'aria-current="page"' : ''}>${icon(i)}${t}</button>`).join('')}</nav>`;
 const modHead = (m, sub, right, open, act) => `<button class="mh ${m}" data-a="${act}" data-m="${m}" aria-expanded="${open}"><span class="tile">${icon(m)}</span><span class="tx"><b>${MODS[m].name}</b><span class="soft">${sub.replace(/ (k?m)$/, "&nbsp;$1")}</span></span><span class="num">${right}</span><span class="ch">${icon('down')}</span></button>`;
 const seg = u => `<div class="seg" role="group" aria-label="Unidad de tiempo"><button type="button" data-a="unit" data-v="min" aria-pressed="${u === 'min'}">Minutos</button><button type="button" data-a="unit" data-v="s" aria-pressed="${u === 's'}">Segundos</button></div>`;
 const uname = u => u === 'min' ? 'minutos' : 'segundos';
@@ -139,13 +155,20 @@ const stepper = (label, key, val, id = 'n-' + key) => `<label for="${id}">${labe
 const stepOnly = (key, val, id = 'n-' + key, name = '') => `<div class="step"><button type="button" data-a="step" data-k="${key}" data-d="-1" aria-label="Restar">−</button><input id="${id}" data-n="${key}" inputmode="decimal" value="${val}" ${name ? `aria-label="${name}"` : ''}><button type="button" data-a="step" data-k="${key}" data-d="1" aria-label="Sumar">+</button></div>`;
 
 const screens = {
+  teams() {
+    const o = orphans();
+    return `<img class="logo" src="logo.svg" alt="SDE"><div class="tag">ENTRENÁ MEJOR</div><h1>¿Qué equipo entrenás hoy?</h1>
+    <div class="tl">${db.teams.map(t => `<div class="tc"><button data-a="team" data-id="${esc(t.id)}"><span class="tile">${icon('shield')}</span><span><b>${esc(t.name)}</b><span class="soft">${amount(db.sessions.filter(s => s.team === t.id && (s.rec || count(s))).length, db.games.players.filter(p => p.team === t.id).length) || 'Sin datos todavía'}</span></span></button><button class="ib" data-a="editteam" data-id="${esc(t.id)}" aria-label="Editar ${esc(t.name)}">${icon('pencil')}</button></div>`).join('')}
+    <button class="btn newteam" data-a="newteam">${icon('plus')}Agregar equipo</button></div>
+    ${o.s.length || o.p.length ? `<p class="soft" style="margin-top:20px">Tenés ${amount(o.s.length, o.p.length)} sin equipo. Entrá al equipo que corresponda y te pregunto si son de ahí.</p>` : ''}`;
+  },
   home() {
-    const s = cur(), list = planned(ui.day), done = db.sessions.filter(x => x.date === ui.day && x.rec);
+    const s = cur(), list = planned(ui.day), done = mine().filter(x => x.date === ui.day && x.rec);
     const wd = (new Date(ui.day + 'T12:00').getDay() + 6) % 7, mon = addDays(ui.day, -wd);
-    const days = 'LMMJVSD'.split('').map((l, i) => { const d = addDays(mon, i), has = db.sessions.filter(x => x.date === d && (x.rec || count(x))); return `<button data-a="day" data-v="${d}" aria-pressed="${d === ui.day}" aria-label="${day(d)}" class="${has.length ? 'dot' : ''} ${has.length && has.every(x => x.rec) ? 'ok' : ''}">${d === ymd() ? 'Hoy' : l}<b>${+d.slice(8)}</b></button>`; }).join('');
-    const last = db.sessions.filter(x => count(x) && x !== s).sort((a, b) => a.date < b.date ? 1 : -1)[0], empty = !s || !count(s);
+    const days = 'LMMJVSD'.split('').map((l, i) => { const d = addDays(mon, i), has = mine().filter(x => x.date === d && (x.rec || count(x))); return `<button data-a="day" data-v="${d}" aria-pressed="${d === ui.day}" aria-label="${day(d)}" class="${has.length ? 'dot' : ''} ${has.length && has.every(x => x.rec) ? 'ok' : ''}">${d === ymd() ? 'Hoy' : l}<b>${+d.slice(8)}</b></button>`; }).join('');
+    const last = mine().filter(x => count(x) && x !== s).sort((a, b) => a.date < b.date ? 1 : -1)[0], empty = !s || !count(s);
     return `<div class="bar"><button class="ib" data-a="menu" aria-label="Opciones de la sesión">${icon('menu')}<span class="dk">Opciones de la sesión</span></button><button class="ib" data-a="tab" data-v="hist" aria-label="Historial">${icon('bars')}</button></div>
-    <img class="logo" src="logo.svg" alt="SDE"><div class="tag">ENTRENÁ MEJOR</div>
+    <img class="logo" src="logo.svg" alt="SDE"><button class="team" data-a="tab" data-v="teams" aria-label="Cambiar de equipo. Ahora: ${esc(team()?.name)}">${icon('shield')}<span>${esc(team()?.name)}</span>${icon('swap')}</button>
     <div class="week"><button class="ib" data-a="day" data-v="${addDays(ui.day, -7)}" aria-label="Semana anterior">${icon('left')}</button><div class="days">${days}</div><button class="ib" data-a="day" data-v="${addDays(ui.day, 7)}" aria-label="Semana siguiente">${icon('right')}</button></div>
     ${done.map(x => `<button class="banner" data-a="done" data-id="${esc(x.id)}"><span>Hecha: ${esc(sname(x))}</span><span class="num">${clock(realSec(x))}</span></button>`).join('')}
     ${list.length > 1 ? `<div class="chips">${list.map((x, i) => `<button data-a="sid" data-id="${esc(x.id)}" aria-pressed="${x === s}">${esc(x.name || 'Sesión ' + (i + 1))}</button>`).join('')}</div>` : ''}
@@ -156,7 +179,7 @@ const screens = {
     <div class="rep">${empty && last ? '<button class="btn" data-a="repeatlast">Repetir la última sesión</button>' : ''}</div>${nav()}`;
   },
   hist() {
-    const list = db.sessions.filter(s => s.rec).sort((a, b) => a.date !== b.date ? (a.date < b.date ? 1 : -1) : (b.rec.start || 0) - (a.rec.start || 0));
+    const list = mine().filter(s => s.rec).sort((a, b) => a.date !== b.date ? (a.date < b.date ? 1 : -1) : (b.rec.start || 0) - (a.rec.start || 0));
     const wk = list.filter(s => s.date >= addDays(ymd(), -6) && s.date <= ymd());
     return `<h1>Historial</h1><p class="soft">${list.length ? `Últimos 7 días: ${wk.length} ${wk.length === 1 ? 'sesión' : 'sesiones'}, ${clock(wk.reduce((a, s) => a + realSec(s), 0))} en total` : 'Acá van a aparecer las sesiones que termines, con sus tiempos reales.'}</p>
     <div class="grid">${list.map(s => `<button class="hc" data-a="done" data-id="${esc(s.id)}"><div class="hd"><span>${esc(sname(s))}</span><span class="num">${clock(realSec(s))}</span></div><div class="soft">${day(s.date)}</div>${strip(s.rec.log)}</button>`).join('')}</div>${nav()}`;
@@ -201,6 +224,7 @@ const pending = () => $('#newex')?.value.trim() || '';
 const addLabel = (extra = 0) => { const n = ui.pick.sel.length + extra; return n ? `Agregar ${n} al entrenamiento` : 'Escribí al menos un ejercicio'; };
 function render() {
   if (db.live && !find(db.live.id)) db.live = null;
+  if (!team()) ui.tab = 'teams';
   if (ui.play) return; // un juego en curso dibuja su propia pantalla
   const app = $('#app');
   if (ui.pick) { app.className = 'pick ' + ui.pick.m; app.innerHTML = screens.pick(); return; }
@@ -224,6 +248,8 @@ function drawSheet() {
     log: () => (sheet.add ? `<label for="d-mod">Módulo</label><select id="d-mod" data-f="mod">${MK.map(m => `<option value="${m}" ${m === d.mod ? 'selected' : ''}>${MODS[m].name}</option>`).join('')}</select>` : '') + name + (MODS[d.mod].unit ? '<div style="height:16px"></div>' + seg(sheet.unit) : '') + stepper(`Duración real (${uname(sheet.unit)})`, 'real', shown('real')) + (MODS[d.mod].own ? stepper('Distancia total (metros)', 'dist', d.dist) : '') + `<p class="soft" id="eq" style="margin-top:12px">${eq()}</p>${notes}${okRow}${sheet.add ? '' : '<button class="btn danger" data-a="rm">Quitar ejercicio</button>'}`,
     note: () => notes + okRow,
     player: () => name + okRow,
+    team: () => name + okRow + (sheet.id ? '<button class="btn danger" data-a="rmteam">Eliminar equipo</button>' : ''),
+    claim: () => `<p style="margin-top:12px">Tenés ${amount(orphans().s.length, orphans().p.length)} sin equipo. ¿Son de ${esc(team().name)}?</p><button class="btn go" data-a="claim">Sí, son de este equipo</button><button class="btn" data-a="cancel">No, son de otro</button>`,
     menu: () => name + stepper('Pausa entre módulos (segundos)', 'trans', d.trans) + notes + okRow + `<button class="btn" data-a="manual" ${count(d) ? '' : 'disabled'}>Registrar sin cronómetro</button><button class="btn" data-a="another">Crear otra sesión este día</button><button class="btn danger" data-a="del">Eliminar sesión</button>`,
     live: () => '<button class="btn" data-a="restart">Reiniciar este ejercicio</button><button class="btn go" data-a="finish">Finalizar sesión</button><button class="btn danger" data-a="discard">Descartar los tiempos</button><button class="btn" data-a="cancel">Volver al cronómetro</button>'
   })[mode]();
@@ -369,7 +395,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 /* ---------- Copias y compartir ---------- */
 async function exportData() {
-  const f = new File([JSON.stringify({ app: 'sesiones', v: 2, own: true, sessions: db.sessions, lib: db.lib, games: db.games }, null, 1)], `sde-${ymd()}.json`, { type: 'application/json' });
+  const f = new File([JSON.stringify({ app: 'sesiones', v: 2, own: true, sessions: db.sessions, lib: db.lib, teams: db.teams, games: db.games }, null, 1)], `sde-${ymd()}.json`, { type: 'application/json' });
   if (navigator.canShare?.({ files: [f] })) { try { await navigator.share({ files: [f] }); return; } catch (e) { if (e.name === 'AbortError') return; } }
   const a = document.createElement('a'); a.href = URL.createObjectURL(f); a.download = f.name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 9999);
 }
@@ -378,14 +404,17 @@ async function importData(file) {
     const d = JSON.parse(await file.text()); if (d.app !== 'sesiones' || !Array.isArray(d.sessions)) throw 0;
     const list = d.sessions.map(cleanSession), ids = new Set(list.map(s => s.id));
     if (!confirm(`La copia tiene ${list.length} sesiones y ${d.games?.players?.length || 0} jugadores. Se suman a lo tuyo; las sesiones que ya existan se reemplazan por las de la copia. ¿Continuar?`)) return;
+    const to = {}; // equipos de la copia -> equipos de acá (por identificador o por nombre)
+    for (const t of Array.isArray(d.teams) ? cleanTeams(d.teams) : []) { let y = db.teams.find(z => z.id === t.id) || db.teams.find(z => sameName(z.name, t.name)); if (!y) db.teams.push(y = t); to[t.id] = y.id; }
+    list.forEach(s => s.team = to[s.team] || '');
     db.sessions = db.sessions.filter(s => !ids.has(s.id)).concat(list);
     if (d.lib) { const l = cleanLib(d.lib, d.own); for (const m of MK) db.lib[m] = [...new Set([...db.lib[m], ...l[m]])]; }
-    if (d.games) mergeGames(d.games);
-    save(); go('hist'); toast('Copia recuperada');
+    if (d.games) { const c = cleanGames(d.games); addPlayers(c.players.map(p => ({ ...p, team: to[p.team] || '' })), c.scores); }
+    const o = orphans(); save(); go(o.s.length || o.p.length ? 'teams' : 'hist'); toast('Copia recuperada');
   } catch { toast('Ese archivo no es una copia de esta app.'); }
 }
 async function shareSummary(s) {
-  const out = [`${sname(s)} (${day(s.date).replace('Hoy, ', '')})`, `Tiempo total: ${clock(realSec(s))}`];
+  const out = [...(team() ? [team().name] : []), `${sname(s)} (${day(s.date).replace('Hoy, ', '')})`, `Tiempo total: ${clock(realSec(s))}`];
   for (const m of MK) { const l = s.rec.log.filter(x => x.mod === m); if (l.length) out.push('', `${MODS[m].name}: ${mins(l.reduce((a, x) => a + x.real, 0))}`, ...l.map(x => `- ${x.name}: ${withDist(logTime(x.real, m), x.dist)}${x.notes ? ' (' + x.notes.replace(/\n/g, ', ') + ')' : ''}`)); }
   if (s.notes) out.push('', s.notes);
   const text = out.join('\n');
@@ -393,7 +422,7 @@ async function shareSummary(s) {
 }
 function repeat(o, date) {
   const mods = Object.fromEntries(MK.map(m => [m, o.mods[m].map(x => ({ ...x, id: '' }))]));
-  const s = cleanSession({ ...o, id: '', date, rec: null, notes: '', mods }); db.sessions.push(s);
+  const s = cleanSession({ ...o, id: '', team: db.team, date, rec: null, notes: '', mods }); db.sessions.push(s);
   ui.day = date; ui.sid = s.id; go('home'); save(); toast('Sesión copiada, lista para editar');
 }
 
@@ -410,15 +439,34 @@ function addTyped(v) {
 }
 function keepText(fn) { const t = $('#newex').value; fn(); render(); $('#newex').value = t; typed(); }
 const typed = () => { $('[data-a=addsel]').textContent = addLabel(pending() ? 1 : 0); };
+// Guarda el nombre de un equipo nuevo o existente
+function saveTeam(t, d) {
+  const name = d.name.trim().slice(0, 40);
+  if (!name || db.teams.some(x => x !== t && sameName(x.name, name))) return toast(name ? 'Ya hay un equipo con ese nombre.' : 'Escribí un nombre.');
+  if (t) t.name = name; else db.teams.push({ id: uid(), name });
+}
 const actions = {
   tab: e => { if (e.v === 'home') ui.day = ui.tab === 'home' ? ymd() : ui.day; go(e.v); },
+  team(e) {
+    if (db.team !== e.id) db.games.player = ''; db.team = e.id; ui.day = ymd(); ui.sid = null; go('home'); save();
+    const o = orphans(); if (o.s.length || o.p.length) openSheet({ mode: 'claim', title: 'Lo que ya tenías cargado' });
+  },
+  claim() { claim(); save(); closeSheet(); render(); toast('Listo, ya están en ' + team().name); },
+  newteam() { openSheet({ mode: 'team', title: 'Nuevo equipo', data: { name: '' }, save: d => saveTeam(null, d) }); $('#d-name').focus(); },
+  editteam(e) { const t = db.teams.find(x => x.id === e.id); openSheet({ mode: 'team', id: t.id, title: 'Editar equipo', data: { ...t }, save: d => saveTeam(t, d) }); },
+  rmteam() {
+    const t = db.teams.find(x => x.id === sheet.id), s = db.sessions.filter(x => x.team === t.id), p = new Set(db.games.players.filter(x => x.team === t.id).map(x => x.id)), n = amount(s.length, p.size);
+    if (!confirm(`¿Eliminar ${t.name}?${n ? ` También se borran ${n} con todos sus registros.` : ''} No se puede deshacer.`)) return;
+    db.teams = db.teams.filter(x => x !== t); db.sessions = db.sessions.filter(x => x.team !== t.id); db.games.players = db.games.players.filter(x => !p.has(x.id)); db.games.scores = db.games.scores.filter(x => !p.has(x.pid));
+    if (db.team === t.id) db.team = ''; save(); closeSheet(); render();
+  },
   day(e) { ui.day = e.v; ui.sid = null; tidy(); render(); },
   sid(e) { ui.sid = e.id; render(); },
   toggle(e) { db.open[e.m] = !db.open[e.m]; save(); render(); },
   shut(e) { ui['shut' + e.m] = !ui['shut' + e.m]; render(); },
   done: e => go('done', e.id),
   menu() { const s = ensure(); openSheet({ mode: 'menu', title: 'Opciones de la sesión', data: { ...s }, save: d => Object.assign(s, { name: d.name, notes: d.notes, trans: d.trans }) }); },
-  another() { closeSheet(); const s = cleanSession({ date: ui.day, name: 'Sesión ' + (planned(ui.day).length + 1) }); db.sessions.push(s); ui.sid = s.id; save(); render(); },
+  another() { closeSheet(); const s = cleanSession({ team: db.team, date: ui.day, name: 'Sesión ' + (planned(ui.day).length + 1) }); db.sessions.push(s); ui.sid = s.id; save(); render(); },
   manual() {
     const s = cur(); closeSheet(); const on = MK.filter(m => s.mods[m].length);
     s.rec = { start: null, pauses: Math.max(0, on.length - 1) * s.trans, log: on.flatMap(m => { const st = steps(s.mods[m], s.laps[m]); return s.mods[m].map(x => { const t = sum(st.filter(y => y.it === x)); return cleanLog({ id: x.id, mod: m, name: x.name, plan: t, real: t, dist: x.dist * x.sets * s.laps[m], detail: detail(x, m), notes: x.notes }); }); }) };
@@ -426,7 +474,7 @@ const actions = {
   },
   del() { const s = ui.tab === 'done' ? find(ui.id) : cur(); if (!confirm(`¿Eliminar “${sname(s)}”? No se puede deshacer.`)) return; if (sheet) closeSheet(); db.sessions = db.sessions.filter(x => x !== s); go(s.rec ? 'hist' : 'home'); save(); },
   repeat() { repeat(find(ui.id), ymd()); },
-  repeatlast() { const c = cur(), o = db.sessions.filter(x => count(x) && x !== c).sort((a, b) => a.date < b.date ? 1 : -1)[0]; repeat(o, ui.day); },
+  repeatlast() { const c = cur(), o = mine().filter(x => count(x) && x !== c).sort((a, b) => a.date < b.date ? 1 : -1)[0]; repeat(o, ui.day); },
   item(e) {
     const s = cur(), l = s.mods[e.m], i = +e.i;
     openSheet({ mode: 'item', title: 'Editar ejercicio', rot: MODS[e.m].rot, own: MODS[e.m].own, unit: MODS[e.m].unit ? unitOf(l[i], e.m) : '', i, len: l.length, data: { ...l[i] }, save: d => l[i] = cleanItem(d), remove: () => l.splice(i, 1), move: d => { l[i] = cleanItem(sheet.data); [l[i], l[i + d]] = [l[i + d], l[i]]; } });
@@ -496,6 +544,7 @@ document.addEventListener('change', e => {
   else if (t.id === 'file' && t.files[0]) { importData(t.files[0]); t.value = ''; }
 });
 
+if (db.live) { ui.tab = 'home'; db.team = find(db.live.id)?.team || db.team; }
 save(); render(); tick(); wake();
 navigator.storage?.persist?.().catch(() => {});
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

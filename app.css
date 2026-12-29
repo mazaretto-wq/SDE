@@ -153,3 +153,14 @@ dialog::backdrop{background:#000b}dialog h2{margin:0 0 4px}
 .chart .cross{stroke:#7d88a0;visibility:hidden}.chart .sel{visibility:hidden;fill:#fff}.chart.on .cross,.chart.on .sel{visibility:visible}
 .tip{position:absolute;transform:translate(-50%,calc(-100% - 14px));background:#f3f4fa;color:#080c14;font-size:14px;font-weight:600;padding:5px 10px;border-radius:8px;white-space:nowrap;pointer-events:none;visibility:hidden}.chart.on .tip{visibility:visible}
 @media(min-width:700px){.grid>.gcard+.gcard{margin-top:0}.charts{grid-template-columns:1fr 1fr}.player .mh .ch{margin-right:18px}}
+/* Equipos */
+#app.teams{max-width:560px;padding:calc(env(safe-area-inset-top) + 9vh) 20px calc(env(safe-area-inset-bottom) + 32px)!important;background:linear-gradient(122deg,transparent 60%,#1a2233 60.2% 68%,transparent 68.2% 74%,#141b29 74.2% 80%,transparent 80.2%) 0 0/100% 340px no-repeat}
+.teams .logo{height:150px;margin:0 auto}.teams .tag{font-size:14px;margin:4px 0 40px}.teams h1{font-size:28px;text-align:center;margin-bottom:22px}
+.tc{display:flex;align-items:center;background:var(--card);border:1px solid #2f384a;border-radius:16px;overflow:hidden;margin-bottom:12px}
+.tc>button:first-child{flex:1;min-width:0;display:flex;align-items:center;gap:16px;min-height:88px;text-align:left}.tc .tile{align-self:stretch;width:80px;display:grid;place-items:center;background:#c2500a;flex:none}
+.tc b{display:block;font-size:22px;font-weight:600;line-height:1.2;overflow-wrap:anywhere}.tc .ib{color:var(--soft);margin-right:6px}.tc .ib .i{width:22px;height:22px}
+.newteam{min-height:64px;background:none;border:1.5px dashed #5b6780;margin-top:0}
+.team{display:flex;align-items:center;gap:8px;max-width:100%;min-height:44px;margin:4px auto 12px;padding:0 14px;border-radius:22px;background:var(--card);border:1px solid #333c4e;font-weight:600}.team span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.team .i{width:20px;height:20px}.team .i:first-child{color:var(--or)}.team .i:last-child{color:var(--soft)}
+.side-t{display:none}
+@media(min-width:900px){.home>.team{display:none}nav .side-t{display:flex;flex-direction:row;font-size:15px;min-height:46px;margin:-8px 0 16px;padding:0 12px;gap:8px;color:#fff}nav .side-t span{flex:1;text-align:left}}
+@media(min-width:700px){#app.teams{background:none}}

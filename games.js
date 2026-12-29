@@ -29,8 +29,8 @@ const better = g => (a, b) => (g === 'buscar' ? 0 : b.ok - a.ok) || a.ms - b.ms;
 const playerOf = id => db.games.players.find(p => p.id === id);
 const scoresOf = (pid, g, lvl) => db.games.scores.filter(x => x.pid === pid && x.g === g && x.lvl === lvl).sort((a, b) => a.at - b.at);
 function ranking(g, lvl) {
-  const best = new Map(), cmp = better(g);
-  for (const x of db.games.scores) if (x.g === g && x.lvl === lvl) { const b = best.get(x.pid); if (!b || cmp(x, b) < 0) best.set(x.pid, x); }
+  const best = new Map(), cmp = better(g), ids = new Set(squad().map(p => p.id));
+  for (const x of db.games.scores) if (x.g === g && x.lvl === lvl && ids.has(x.pid)) { const b = best.get(x.pid); if (!b || cmp(x, b) < 0) best.set(x.pid, x); }
   return [...best.values()].sort(cmp);
 }
 const dm = t => new Date(t).toLocaleDateString('es-AR', { day: 'numeric', month: 'numeric' });
@@ -67,23 +67,23 @@ const pickSeg = (label, key, list, cur) => `<div class="lab">${label}</div><div 
 Object.assign(screens, {
   games() {
     const list = kind => `<div class="grid">${Object.entries(GAMES).filter(([, g]) => g.kind === kind).map(([k, g]) => `<button class="gcard ${kind}" data-a="game" data-v="${k}"><span class="tile">${icon(g.icon)}</span><span><b>${g.name}</b><span class="soft">${g.skill}</span></span></button>`).join('')}</div>`;
-    const pl = [...db.games.players].sort((a, b) => a.name.localeCompare(b.name, 'es'));
-    return `<h1>Juegos</h1><h2>Jugadores</h2><p class="soft">${pl.length ? 'Tocá un nombre para ver su evolución.' : 'Creá un perfil por jugador para guardar sus resultados y ver cómo evoluciona.'}</p>
+    const pl = squad().sort((a, b) => a.name.localeCompare(b.name, 'es'));
+    return `<h1>Juegos</h1><h2>Jugadores de ${esc(team().name)}</h2><p class="soft">${pl.length ? 'Tocá un nombre para ver su evolución.' : 'Creá un perfil por jugador para guardar sus resultados y ver cómo evoluciona.'}</p>
       <div class="names">${pl.map(p => `<button data-a="player" data-id="${esc(p.id)}">${esc(p.name)}<span class="soft num">${db.games.scores.filter(x => x.pid === p.id).length}</span></button>`).join('')}<button class="new" data-a="newplayer">${icon('plus')}Nuevo jugador</button></div>
       <h2>Para tocar la pantalla</h2><p class="soft">De a un jugador. Mide aciertos y tiempo de respuesta.</p>${list('touch')}
       <h2>Para moverse en la cancha</h2><p class="soft">Apoyá el iPad donde todos lo vean. El grupo responde corriendo.</p>${list('field')}${nav()}`;
   },
   player() {
-    const p = playerOf(ui.id), mine = db.games.scores.filter(x => x.pid === p.id).sort((a, b) => a.at - b.at), days = new Set(mine.map(x => ymd(new Date(x.at)))).size;
+    const p = playerOf(ui.id), all = db.games.scores.filter(x => x.pid === p.id).sort((a, b) => a.at - b.at), days = new Set(all.map(x => ymd(new Date(x.at)))).size;
     const groups = []; for (const id of Object.keys(GAMES)) for (let l = 0; l < 3; l++) { const list = scoresOf(p.id, id, l); if (list.length) groups.push([id, l, list]); }
-    const lastKey = mine.length ? mine.at(-1).g + mine.at(-1).lvl : '', open = ui.openEvo ?? lastKey;
+    const lastKey = all.length ? all.at(-1).g + all.at(-1).lvl : '', open = ui.openEvo ?? lastKey;
     return `<div class="bar"><button class="link" data-a="tab" data-v="games">${icon('left')}Juegos</button><button class="link danger" data-a="rmplayer">Eliminar</button></div>
     <label for="pl-name">Jugador</label><input id="pl-name" value="${esc(p.name)}" maxlength="40" autocomplete="off">
-    <p class="soft" style="margin-top:12px">${mine.length ? `${mine.length} ${mine.length === 1 ? 'partida' : 'partidas'} en ${days} ${days === 1 ? 'día' : 'días'}. Última: ${dm(mine.at(-1).at)}.` : 'Todavía no jugó. Elegí un juego y después su nombre.'}</p>
+    <p class="soft" style="margin-top:12px">${all.length ? `${all.length} ${all.length === 1 ? 'partida' : 'partidas'} en ${days} ${days === 1 ? 'día' : 'días'}. Última: ${dm(all.at(-1).at)}.` : 'Todavía no jugó. Elegí un juego y después su nombre.'}</p>
     ${groups.map(([id, l, list]) => { const k = id + l, on = open === k; return `<section class="mod evo"><button class="mh" data-a="evo" data-v="${on ? '' : k}" aria-expanded="${on}"><span class="tile">${icon(GAMES[id].icon)}</span><span class="tx"><b>${GAMES[id].name}</b><span class="soft">Nivel ${LEVELS[l].toLowerCase()}, ${list.length} ${list.length === 1 ? 'vez' : 'veces'}</span></span><span class="ch">${icon('down')}</span></button>${on ? `<div class="mb">${evolution(id, list)}</div>` : ''}</section>`; }).join('')}${nav()}`;
   },
   game() {
-    const id = ui.id, g = GAMES[id], c = cfg(id), touch = g.kind === 'touch', pl = [...db.games.players].sort((a, b) => a.name.localeCompare(b.name, 'es')), top = touch ? ranking(id, c.lvl) : [];
+    const id = ui.id, g = GAMES[id], c = cfg(id), touch = g.kind === 'touch', pl = squad().sort((a, b) => a.name.localeCompare(b.name, 'es')), top = touch ? ranking(id, c.lvl) : [];
     return `<div class="bar"><button class="link" data-a="tab" data-v="games">${icon('left')}Juegos</button></div>
     <div class="cols"><div><h1>${g.name}</h1><p class="how">${Array.isArray(g.how) ? g.how[c.lvl] : g.how}</p>
       ${touch ? `${pickSeg('Nivel', 'lvl', LEVELS, c.lvl)}<div class="lab">¿Quién juega?</div><div class="names">${pl.map(p => `<button data-a="who" data-id="${esc(p.id)}" aria-pressed="${p.id === db.games.player}">${esc(p.name)}</button>`).join('')}<button class="new" data-a="newplayer">${icon('plus')}Nuevo jugador</button></div>${playerOf(db.games.player) ? '' : '<p class="soft">Sin elegir un jugador se puede jugar, pero no se guarda.</p>'}`
@@ -217,7 +217,7 @@ Object.assign(actions, {
   newplayer() {
     openSheet({ mode: 'player', title: 'Nuevo jugador', data: { name: '' }, save: d => {
       const name = d.name.trim().slice(0, 40); if (!name) return toast('Escribí un nombre.');
-      let p = db.games.players.find(x => sameName(x.name, name)); if (p) toast('Ese jugador ya existe.'); else db.games.players.push(p = { id: uid(), name });
+      let p = squad().find(x => sameName(x.name, name)); if (p) toast('Ese jugador ya existe.'); else db.games.players.push(p = { id: uid(), team: db.team, name });
       db.games.player = p.id;
     } }); $('#d-name').focus();
   },
@@ -233,6 +233,6 @@ document.addEventListener('change', e => {
   const t = e.target; if (t.id === 'g-voice') setCfg(ui.id, { voice: t.checked });
   if (t.id !== 'pl-name') return;
   const p = playerOf(ui.id), v = t.value.trim();
-  if (!v || db.games.players.some(x => x !== p && sameName(x.name, v))) { t.value = p.name; return toast(v ? 'Ya hay un jugador con ese nombre.' : 'El nombre no puede quedar vacío.'); }
+  if (!v || squad().some(x => x !== p && sameName(x.name, v))) { t.value = p.name; return toast(v ? 'Ya hay un jugador con ese nombre.' : 'El nombre no puede quedar vacío.'); }
   p.name = v; save();
 });
